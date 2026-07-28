@@ -3,49 +3,74 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Patient Appointment Booking System</title>
+    <title>Book Appointment</title>
+    <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
-    <h1>Book an Appointment</h1>
 
-    <form action="#" method="post">
+    <div class="container">
 
-        <label>Patient Name:</label><br>
-        <input type="text" name="patient_name" required><br><br>
+        <h1>Book an Appointment</h1>
 
-        <label>Age:</label><br>
-        <input type="number" name="age" required><br><br>
+        <form onsubmit="return validateAppointment()">
 
-        <label>Gender:</label><br>
-        <select name="gender">
-            <option>Male</option>
-            <option>Female</option>
-            <option>Other</option>
-        </select><br><br>
+            <label for="patient">Patient Name</label>
+            <input
+                type="text"
+                id="patient"
+                placeholder="Enter your full name"
+                required
+            >
 
-        <label>Doctor:</label><br>
-        <select name="doctor">
-            <option>Dr. Smith</option>
-            <option>Dr. Kumar</option>
-            <option>Dr. Priya</option>
-        </select><br><br>
+            <label for="age">Age</label>
+            <input
+                type="number"
+                id="age"
+                placeholder="Enter your age"
+                required
+            >
 
-        <label>Appointment Date:</label><br>
-        <input type="date" name="date" required><br><br>
+            <label for="gender">Gender</label>
+            <select id="gender" required>
+                <option value="">Select Gender</option>
+                <option>Male</option>
+                <option>Female</option>
+                <option>Other</option>
+            </select>
 
-        <label>Appointment Time:</label><br>
-        <input type="time" name="time" required><br><br>
+            <label for="doctor">Select Doctor</label>
+            <select id="doctor" required>
+                <option value="">Choose Doctor</option>
+                <option>Dr. Smith</option>
+                <option>Dr. Kumar</option>
+                <option>Dr. Priya</option>
+            </select>
 
-        <label>Reason for Visit:</label><br>
-        <textarea name="reason" rows="4" cols="30"></textarea><br><br>
+            <label for="date">Appointment Date</label>
+            <input type="date" id="date" required>
 
-        <button type="submit">Book Appointment</button>
+            <label for="time">Appointment Time</label>
+            <input type="time" id="time" required>
 
-    </form>
+            <label for="reason">Reason for Visit</label>
+            <textarea
+                id="reason"
+                placeholder="Describe your health concern"
+            ></textarea>
 
-    <br>
-    <a href="index.html">Back to Home</a>
+            <button type="submit">
+                Book Appointment
+            </button>
+
+        </form>
+
+        <p>
+            <a href="index.html">Back to Home</a>
+        </p>
+
+    </div>
 
     <script src="script.js"></script>
+
 </body>
 </html>

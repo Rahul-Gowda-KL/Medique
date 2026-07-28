@@ -1,21 +1,187 @@
-body{
-    background-color: rgb(157, 243, 243);
+/* Reset */
+*{
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    font-family: Arial, sans-serif;
 }
-.lgn{
-    justify-content: center;
-    margin-left: 260px;
-    margin-top: 50px;
-}
-.mlgn{
-    margin: 20px;
-    margin-left: 50px;
-    background-color: rgb(22, 126, 218);
-    color: black;
-    border-radius: 50px;
-    width: auto;
-    height: auto;
 
+/* Background */
+body{
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background: linear-gradient(135deg,#dbeafe,#f0f9ff);
+    padding: 20px;
 }
-.Plgn{
+
+/* Card Container */
+.container{
+    width: 400px;
+    background: white;
+    padding: 30px;
+    border-radius: 15px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+}
+
+/* Heading */
+h1{
     text-align: center;
+    color: #1e3a8a;
+    margin-bottom: 25px;
+}
+
+/* Form Layout */
+form{
+    display: flex;
+    flex-direction: column;
+}
+
+/* Labels */
+label{
+    font-weight: 600;
+    margin-bottom: 6px;
+    color: #444;
+}
+
+/* Inputs */
+input,
+select,
+textarea{
+    width: 100%;
+    padding: 12px;
+    margin-bottom: 18px;
+    border: 1px solid #ccc;
+    border-radius: 8px;
+    outline: none;
+    font-size: 15px;
+    transition: 0.3s;
+}
+
+/* Input Focus */
+input:focus,
+select:focus,
+textarea:focus{
+    border-color: #2563eb;
+    box-shadow: 0 0 5px rgba(37,99,235,0.3);
+}
+
+/* Textarea */
+textarea{
+    resize: none;
+    height: 90px;
+}
+
+/* Button */
+button{
+    width: 100%;
+    padding: 12px;
+    border: none;
+    border-radius: 8px;
+    background: #2563eb;
+    color: white;
+    font-size: 16px;
+    cursor: pointer;
+    transition: 0.3s;
+}
+
+button:hover{
+    background: #1d4ed8;
+}
+
+/* Paragraph */
+p{
+    margin-top: 20px;
+    text-align: center;
+    color: #555;
+}
+
+/* Links */
+a{
+    text-decoration: none;
+    color: #2563eb;
+    font-weight: 600;
+}
+
+a:hover{
+    text-decoration: underline;
+}
+
+/* Bottom Link Button */
+.link-btn{
+    display: block;
+    text-align: center;
+    margin-top: 20px;
+}
+/* Admin Dashboard */
+
+.admin-container{
+    width: 700px;
+}
+
+/* Menu Buttons */
+
+.admin-buttons{
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 15px;
+    margin-bottom: 30px;
+}
+
+/* Table Styling */
+
+.admin-table{
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+    overflow: hidden;
+    border-radius: 10px;
+}
+
+.admin-table th{
+    background-color: #2563eb;
+    color: white;
+    padding: 12px;
+}
+
+.admin-table td{
+    padding: 12px;
+    text-align: center;
+    border-bottom: 1px solid #ddd;
+}
+
+.admin-table tr:nth-child(even){
+    background-color: #f7f9fc;
+}
+
+.admin-table tr:hover{
+    background-color: #eef4ff;
+}
+
+/* Headings */
+
+h2{
+    color: #1e3a8a;
+    margin-bottom: 15px;
+    margin-top: 20px;
+}
+
+/* Home & Logout */
+
+.admin-links{
+    display: flex;
+    justify-content: center;
+    gap: 25px;
+    margin-top: 25px;
+}
+
+.link-btn{
+    text-decoration: none;
+    font-weight: 600;
+    color: #2563eb;
+}
+
+.link-btn:hover{
+    text-decoration: underline;
 }
