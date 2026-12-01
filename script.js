@@ -1,823 +1,674 @@
-// ============================================
-// API Base URL
-// ============================================
-const API_BASE = '/api';
+const API_BASE = "/api";
 
 async function apiFetch(endpoint, options = {}) {
-    const headers = {
-        'Accept': 'application/json',
-        ...(options.headers || {})
-    };
-    if (options.body && !headers['Content-Type']) {
-        headers['Content-Type'] = 'application/json';
-    }
-    return fetch(`${API_BASE}${endpoint}`, {
-        credentials: 'include',
+    const headers = { Accept: "application/json", ...(options.headers || {}) };
+    if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+    const response = await fetch(`${API_BASE}${endpoint}`, {
+        credentials: "same-origin",
         ...options,
         headers
     });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        throw new Error(data.message || `Request failed (${response.status})`);
+    }
+    return data;
 }
 
-// ============================================
-// REGISTRATION FUNCTION
-// ============================================
+function escapeHtml(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, character => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[character]);
+}
+
+function localDateString(date = new Date()) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+}
+
+function showMessage(message) {
+    window.alert(message);
+}
+
 async function validateRegister() {
-    console.log("🔐 Registration started");
-    
-    const name = document.getElementById("name").value;
-    const email = document.getElementById("email").value;
-    const phone = document.getElementById("phone").value;
-    const password = document.getElementById("password").value;
-    const confirmPassword = document.getElementById("confirmPassword").value;
-    const age = document.getElementById("age").value;
-    const gender = document.getElementById("gender").value;
-    const address = document.getElementById("address").value;
-
-    console.log("📝 Registration data:", { name, email, phone, age, gender });
-
-    // Validate required fields
-    if (name === "" || email === "" || phone === "" || 
-        password === "" || confirmPassword === "") {
-        alert("Please fill all the required fields.");
-        return false;
-    }
-
-    // Validate password match
-    if (password !== confirmPassword) {
-        alert("Passwords do not match.");
-        return false;
-    }
-
-    // Validate password length
-    if (password.length < 6) {
-        alert("Password must be at least 6 characters long.");
-        return false;
-    }
-
-    // Validate email format
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-        alert("Please enter a valid email address.");
-        return false;
-    }
-
-    // Validate phone number (10 digits)
-    const phoneRegex = /^\d{10}$/;
-    if (!phoneRegex.test(phone)) {
-        alert("Please enter a valid 10-digit phone number.");
-        return false;
-    }
-
-    try {
-        console.log("📤 Sending registration request...");
-        
-        const response = await apiFetch('/register', {
-            method: 'POST',
-            body: JSON.stringify({
-                name: name,
-                email: email,
-                phone: phone,
-                password: password,
-                confirmPassword: confirmPassword,
-                age: age || null,
-                gender: gender || null,
-                address: address || ''
-            })
-        });
-
-        console.log("📥 Response status:", response.status);
-        
-        const data = await response.json();
-        console.log("📥 Response data:", data);
-        
-        if (data.success) {
-            alert("✅ " + data.message);
-            console.log("✅ Registration successful, redirecting to login...");
-            window.location.href = "/login";
-        } else {
-            alert("❌ " + data.message);
-            console.error("❌ Registration failed:", data.message);
-        }
-    } catch (error) {
-        console.error("❌ Registration error:", error);
-        alert("❌ Error connecting to server. Please make sure the server is running.");
-    }
-
-    return false;
-}
-
-// ============================================
-// LOGIN FUNCTION
-// ============================================
-async function validateLogin() {
-    console.log("🔐 Login started");
-    
-    const email = document.getElementById("email").value;
-    const password = document.getElementById("loginPassword").value;
-
-    console.log("📧 Login attempt for:", email);
-
-    if (email === "" || password === "") {
-        alert("Please enter your email and password.");
-        return false;
-    }
-
-    try {
-        console.log("📤 Sending login request...");
-        
-        const response = await apiFetch('/login', {
-            method: 'POST',
-            body: JSON.stringify({
-                email: email,
-                password: password
-            })
-        });
-
-        console.log("📥 Response status:", response.status);
-        console.log("📥 Response headers:", response.headers);
-        
-        // Check if response is OK
-        if (!response.ok) {
-            const errorData = await response.json();
-            console.error("❌ Server returned error:", errorData);
-            alert("❌ " + (errorData.message || "Login failed. Please check your credentials."));
-            return false;
-        }
-        
-        const data = await response.json();
-        console.log("📥 Response data:", data);
-        
-        if (data.success) {
-            alert("✅ " + data.message);
-            console.log("✅ Login successful!");
-            
-            // Store user info in session storage
-            sessionStorage.setItem('user', JSON.stringify(data.user));
-            sessionStorage.setItem('logged_in', 'true');
-            
-            console.log("👤 User data stored:", data.user);
-            console.log("🔄 Redirecting to appointment page...");
-            
-            // Redirect to appointment page
-            window.location.href = "/appointment";
-        } else {
-            alert("❌ " + (data.message || "Login failed"));
-            console.error("❌ Login failed:", data.message);
-        }
-    } catch (error) {
-        console.error("❌ Login error:", error);
-        alert("❌ Error connecting to server. Please make sure the server is running.");
-    }
-
-    return false;
-}
-
-// ============================================
-// PATIENT DETAILS FUNCTION
-// ============================================
-function savePatientDetails() {
-    console.log("📝 Saving patient details");
-    
-    const name = document.getElementById("name").value;
-    const age = document.getElementById("age").value;
-    const gender = document.getElementById("gender").value;
-    const phone = document.getElementById("phone").value;
-    const email = document.getElementById("email").value;
-    const address = document.getElementById("address").value;
-
-    // Validate required fields
-    if (!name || !age || !gender || !phone || !email) {
-        alert("Please fill all required fields.");
-        return false;
-    }
-
-    // Validate phone number
-    const phoneRegex = /^\d{10}$/;
-    if (!phoneRegex.test(phone)) {
-        alert("Please enter a valid 10-digit phone number.");
-        return false;
-    }
-
-    // Validate email
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-        alert("Please enter a valid email address.");
-        return false;
-    }
-
-    // Save to session storage
-    const patientData = {
-        name: name,
-        age: age,
-        gender: gender,
-        phone: phone,
-        email: email,
-        address: address || ''
+    const form = document.querySelector("form");
+    const payload = {
+        name: document.getElementById("name").value.trim(),
+        age: document.getElementById("age").value || null,
+        gender: document.getElementById("gender").value,
+        phone: document.getElementById("phone").value.trim(),
+        email: document.getElementById("email").value.trim(),
+        address: document.getElementById("address").value.trim(),
+        password: document.getElementById("password").value,
+        confirmPassword: document.getElementById("confirmPassword").value
     };
-
-    sessionStorage.setItem('patientDetails', JSON.stringify(patientData));
-    alert("✅ Patient details saved successfully!");
-    console.log("✅ Patient details saved:", patientData);
-    
-    // Redirect to appointment page
-    window.location.href = "/appointment";
+    if (!form.reportValidity()) return false;
+    try {
+        const result = await apiFetch("/register", { method: "POST", body: JSON.stringify(payload) });
+        showMessage(result.message);
+        window.location.href = "/login";
+    } catch (error) {
+        showMessage(error.message);
+    }
     return false;
 }
 
-// ============================================
-// LOAD DOCTORS FUNCTION
-// ============================================
-async function loadDoctors() {
-    console.log("👨‍⚕️ Loading doctors...");
-    
+async function validateLogin() {
+    const payload = {
+        email: document.getElementById("email").value.trim(),
+        password: document.getElementById("loginPassword").value
+    };
     try {
-        const response = await apiFetch('/doctors', {
-            method: 'GET'
-        });
-        
-        console.log("📥 Doctors response status:", response.status);
-        
-        const data = await response.json();
-        console.log("📥 Doctors data:", data);
-        
-        if (data.success && data.doctors.length > 0) {
-            const doctorSelect = document.getElementById('doctor');
-            doctorSelect.innerHTML = '<option value="">Choose Doctor</option>';
-            
-            data.doctors.forEach(doctor => {
-                const option = document.createElement('option');
-                option.value = doctor.name;
-                option.textContent = doctor.name + ' (' + (doctor.specialization || 'General') + ')';
-                doctorSelect.appendChild(option);
-            });
-            
-            console.log(`✅ Loaded ${data.doctors.length} doctors`);
-        } else {
-            console.warn("⚠️ No doctors found, using fallback");
-            // Use fallback doctors if API fails
-            const doctorSelect = document.getElementById('doctor');
-            if (doctorSelect) {
-                const fallbackDoctors = ['Dr. Smith', 'Dr. Kumar', 'Dr. Priya'];
-                doctorSelect.innerHTML = '<option value="">Choose Doctor</option>';
-                fallbackDoctors.forEach(doc => {
-                    const option = document.createElement('option');
-                    option.value = doc;
-                    option.textContent = doc;
-                    doctorSelect.appendChild(option);
-                });
-            }
-        }
+        const result = await apiFetch("/login", { method: "POST", body: JSON.stringify(payload) });
+        window.location.href = "/patient";
     } catch (error) {
-        console.error("❌ Error loading doctors:", error);
-        // Use fallback doctors
-        const doctorSelect = document.getElementById('doctor');
-        if (doctorSelect) {
-            const fallbackDoctors = ['Dr. Smith', 'Dr. Kumar', 'Dr. Priya'];
-            doctorSelect.innerHTML = '<option value="">Choose Doctor</option>';
-            fallbackDoctors.forEach(doc => {
-                const option = document.createElement('option');
-                option.value = doc;
-                option.textContent = doc;
-                doctorSelect.appendChild(option);
-            });
-        }
+        showMessage(error.message);
     }
-}
-
-// ============================================
-// APPOINTMENT FUNCTION
-// ============================================
-async function validateAppointment() {
-    console.log("📅 Booking appointment...");
-    
-    const patient = document.getElementById("patient").value;
-    const doctor = document.getElementById("doctor").value;
-    const date = document.getElementById("date").value;
-    const time = document.getElementById("time").value;
-    const age = document.getElementById("age").value;
-    const gender = document.getElementById("gender").value;
-    const reason = document.getElementById("reason").value;
-
-    console.log("📝 Appointment data:", { patient, doctor, date, time, age, gender });
-
-    if (patient === "" || doctor === "" || date === "" || time === "") {
-        alert("Please fill all appointment details.");
-        return false;
-    }
-
-    // Validate date (should be today or future)
-    const today = new Date().toISOString().split('T')[0];
-    if (date < today) {
-        alert("Please select today or a future date for appointment.");
-        return false;
-    }
-
-    try {
-        const user = getCurrentUser();
-        const response = await apiFetch('/appointments', {
-            method: 'POST',
-            body: JSON.stringify({
-                patient: patient,
-                doctor: doctor,
-                date: date,
-                time: time,
-                age: age || null,
-                gender: gender || null,
-                reason: reason || '',
-                patient_id: user ? user.id : null
-            })
-        });
-
-        console.log("📥 Appointment response status:", response.status);
-        
-        const data = await response.json();
-        console.log("📥 Appointment response:", data);
-        
-        if (data.success) {
-            alert("✅ " + data.message);
-            console.log("✅ Appointment booked!");
-            // Clear patient details after booking
-            sessionStorage.removeItem('patientDetails');
-            window.location.href = "/";
-        } else {
-            alert("❌ " + data.message);
-            console.error("❌ Booking failed:", data.message);
-        }
-    } catch (error) {
-        console.error("❌ Appointment error:", error);
-        alert("❌ Error connecting to server. Please try again.");
-    }
-
     return false;
 }
 
-// ============================================
-// ADMIN FUNCTIONS
-// ============================================
-
-// View all patients
-async function viewPatients() {
-    console.log("👤 Viewing all patients...");
-    
+async function adminLogin(event) {
+    event.preventDefault();
+    const payload = {
+        username: document.getElementById("adminUsername").value.trim(),
+        password: document.getElementById("adminPassword").value
+    };
     try {
-        const response = await apiFetch('/patients', {
-            method: 'GET'
-        });
-        
-        const data = await response.json();
-        console.log("📥 Patients data:", data);
-        
-        if (data.success && data.patients.length > 0) {
-            let message = "=== 👤 PATIENTS LIST ===\n\n";
-            data.patients.forEach((patient, index) => {
-                message += `${index + 1}. ${patient.name}\n`;
-                message += `   Age: ${patient.age || 'N/A'}\n`;
-                message += `   Gender: ${patient.gender || 'N/A'}\n`;
-                message += `   Phone: ${patient.phone}\n`;
-                message += `   Email: ${patient.email}\n`;
-                message += `   Address: ${patient.address || 'N/A'}\n\n`;
-            });
-            alert(message);
-        } else {
-            alert("No patients found.");
-        }
+        await apiFetch("/admin/login", { method: "POST", body: JSON.stringify(payload) });
+        window.location.href = "/admin";
     } catch (error) {
-        console.error("❌ Error fetching patients:", error);
-        alert("❌ Error fetching patients.");
+        showMessage(error.message);
     }
 }
 
-// View all appointments
-async function viewAllAppointments() {
-    console.log("📋 Viewing all appointments...");
-    
-    try {
-        const response = await apiFetch('/appointments/all', {
-            method: 'GET'
-        });
-        
-        const data = await response.json();
-        console.log("📥 Appointments data:", data);
-        
-        if (data.success && data.appointments.length > 0) {
-            let message = "=== 📋 ALL APPOINTMENTS ===\n\n";
-            data.appointments.forEach((app, index) => {
-                message += `${index + 1}. ID: ${app.id}\n`;
-                message += `   Patient: ${app.patient_name}\n`;
-                message += `   Doctor: ${app.doctor_name}\n`;
-                message += `   Date: ${app.appointment_date}\n`;
-                message += `   Time: ${app.appointment_time}\n`;
-                message += `   Status: ${app.status.toUpperCase()}\n`;
-                message += `   Reason: ${app.reason || 'N/A'}\n\n`;
-            });
-            alert(message);
-        } else {
-            alert("No appointments found.");
-        }
-    } catch (error) {
-        console.error("❌ Error fetching appointments:", error);
-        alert("❌ Error fetching appointments.");
-    }
-}
-
-// Add a new doctor
-async function addDoctor() {
-    console.log("👨‍⚕️ Adding new doctor...");
-    
-    const name = prompt("Enter doctor's full name:");
-    if (!name) return;
-    
-    const specialization = prompt("Enter specialization (e.g., Cardiologist):");
-    if (!specialization) return;
-    
-    const phone = prompt("Enter phone number:");
-    if (!phone) return;
-    
-    const email = prompt("Enter email address:");
-    if (!email) return;
-    
-    const days = prompt("Enter available days (e.g., Mon-Fri):");
-    
-    try {
-        const response = await apiFetch('/doctors', {
-            method: 'POST',
-            body: JSON.stringify({
-                name: name,
-                specialization: specialization,
-                phone: phone,
-                email: email,
-                available_days: days || 'Mon-Fri'
-            })
-        });
-        
-        const data = await response.json();
-        console.log("📥 Add doctor response:", data);
-        
-        if (data.success) {
-            alert("✅ Doctor added successfully!");
-            refreshDashboard();
-        } else {
-            alert("❌ " + (data.message || "Error adding doctor."));
-        }
-    } catch (error) {
-        console.error("❌ Error adding doctor:", error);
-        alert("❌ Error connecting to server.");
-    }
-}
-
-// Reject (delete) an appointment
-async function rejectAppointment() {
-    console.log("🗑️ Rejecting appointment...");
-    
-    const appointmentId = prompt("Enter Appointment ID to reject:");
-    if (!appointmentId) return;
-    
-    if (confirm(`Are you sure you want to reject appointment #${appointmentId}?`)) {
-        try {
-            const response = await apiFetch(`/appointments/${appointmentId}`, {
-                method: 'DELETE'
-            });
-            
-            const data = await response.json();
-            console.log("📥 Reject response:", data);
-            
-            if (data.success) {
-                alert("✅ Appointment rejected successfully!");
-                refreshDashboard();
-            } else {
-                alert("❌ " + (data.message || "Error rejecting appointment."));
-            }
-        } catch (error) {
-            console.error("❌ Error rejecting appointment:", error);
-            alert("❌ Error connecting to server.");
-        }
-    }
-}
-
-// Update appointment status
-async function updateStatus(appointmentId, status) {
-    console.log(`🔄 Updating appointment ${appointmentId} to ${status}`);
-    
-    try {
-        const response = await apiFetch(`/appointments/${appointmentId}/status`, {
-            method: 'PUT',
-            body: JSON.stringify({ status: status })
-        });
-        
-        const data = await response.json();
-        console.log("📥 Update status response:", data);
-        
-        if (data.success) {
-            alert(`✅ Appointment ${status}!`);
-            refreshDashboard();
-        } else {
-            alert("❌ " + (data.message || "Error updating status."));
-        }
-    } catch (error) {
-        console.error("❌ Error updating status:", error);
-        alert("❌ Error connecting to server.");
-    }
-}
-
-// Delete appointment
-async function deleteAppointment(appointmentId) {
-    console.log(`🗑️ Deleting appointment ${appointmentId}`);
-    
-    if (confirm(`Are you sure you want to delete appointment #${appointmentId}?`)) {
-        try {
-            const response = await apiFetch(`/appointments/${appointmentId}`, {
-                method: 'DELETE'
-            });
-            
-            const data = await response.json();
-            console.log("📥 Delete response:", data);
-            
-            if (data.success) {
-                alert("✅ Appointment deleted successfully!");
-                refreshDashboard();
-            } else {
-                alert("❌ " + (data.message || "Error deleting appointment."));
-            }
-        } catch (error) {
-            console.error("❌ Error deleting appointment:", error);
-            alert("❌ Error connecting to server.");
-        }
-    }
-}
-
-// Refresh dashboard data
-async function refreshDashboard() {
-    console.log("🔄 Refreshing dashboard...");
-    
-    const tbody = document.getElementById('appointmentTableBody');
-    if (!tbody) return;
-    
-    try {
-        // Fetch appointments
-        const response = await apiFetch('/appointments/all', {
-            method: 'GET'
-        });
-        
-        const data = await response.json();
-        console.log("📥 Dashboard data:", data);
-        
-        if (data.success && data.appointments.length > 0) {
-            // Update stats
-            const total = data.appointments.length;
-            const pending = data.appointments.filter(a => a.status === 'pending').length;
-            const confirmed = data.appointments.filter(a => a.status === 'confirmed').length;
-            
-            const totalEl = document.getElementById('totalAppointments');
-            const pendingEl = document.getElementById('pendingAppointments');
-            const confirmedEl = document.getElementById('confirmedAppointments');
-            
-            if (totalEl) totalEl.textContent = total;
-            if (pendingEl) pendingEl.textContent = pending;
-            if (confirmedEl) confirmedEl.textContent = confirmed;
-            
-            // Update table
-            tbody.innerHTML = '';
-            data.appointments.forEach(app => {
-                const row = document.createElement('tr');
-                row.innerHTML = `
-                    <td>${app.id}</td>
-                    <td>${app.patient_name}</td>
-                    <td>${app.doctor_name}</td>
-                    <td>${app.appointment_date}</td>
-                    <td>${app.appointment_time}</td>
-                    <td><span class="status-badge status-${app.status}">${app.status}</span></td>
-                    <td>
-                        <button onclick="updateStatus(${app.id}, 'confirmed')" class="btn btn-success btn-sm">Confirm</button>
-                        <button onclick="updateStatus(${app.id}, 'cancelled')" class="btn btn-danger btn-sm">Cancel</button>
-                        <button onclick="deleteAppointment(${app.id})" class="btn btn-danger btn-sm">Delete</button>
-                    </td>
-                `;
-                tbody.appendChild(row);
-            });
-            
-            console.log(`✅ Dashboard updated with ${data.appointments.length} appointments`);
-        } else {
-            tbody.innerHTML = '<tr><td colspan="7" class="text-center">No appointments found</td></tr>';
-            document.getElementById('totalAppointments').textContent = '0';
-            document.getElementById('pendingAppointments').textContent = '0';
-            document.getElementById('confirmedAppointments').textContent = '0';
-        }
-        
-        // Fetch patient count
-        try {
-            const patientResponse = await apiFetch('/patients', {
-                method: 'GET'
-            });
-            const patientData = await patientResponse.json();
-            if (patientData.success) {
-                document.getElementById('totalPatients').textContent = patientData.patients.length;
-                console.log(`👤 Total patients: ${patientData.patients.length}`);
-            }
-        } catch (e) {
-            console.error("Error fetching patients:", e);
-        }
-        
-    } catch (error) {
-        console.error("❌ Error refreshing dashboard:", error);
-        tbody.innerHTML = '<tr><td colspan="7" class="text-center">❌ Error loading data</td></tr>';
-    }
-}
-
-// ============================================
-// LOGOUT FUNCTION
-// ============================================
 async function logout() {
-    console.log("👋 Logging out...");
     try {
-        await apiFetch('/logout', { method: 'POST' });
+        await apiFetch("/logout", { method: "POST" });
     } catch (error) {
-        console.error("Logout API error:", error);
+        console.error("Logout failed:", error);
     }
-    sessionStorage.removeItem('user');
-    sessionStorage.removeItem('patientDetails');
-    sessionStorage.removeItem('logged_in');
-    alert("✅ Logged out successfully!");
-    console.log("✅ Session cleared");
     window.location.href = "/";
 }
 
-// ============================================
-// PAGE LOAD EVENT HANDLERS
-// ============================================
-document.addEventListener('DOMContentLoaded', function() {
-    console.log("📄 Page loaded:", window.location.pathname);
-    
-    const currentPath = window.location.pathname;
-    
-    // ========== ADMIN PAGE ==========
-    if (currentPath.includes('admin') || currentPath.includes('admin.html')) {
-        console.log("📋 Admin page detected");
-        refreshDashboard();
-        // Auto-refresh every 30 seconds
-        setInterval(refreshDashboard, 30000);
-    }
-    
-    // ========== APPOINTMENT PAGE ==========
-    if (currentPath.includes('appointment') || currentPath.includes('appointment.html')) {
-        console.log("📅 Appointment page detected");
-        loadDoctors();
+async function loadPatientProfile() {
+    const { profile } = await apiFetch("/profile");
+    document.getElementById("profileName").value = profile.name || "";
+    document.getElementById("profileEmail").value = profile.email || "";
+    document.getElementById("profileAge").value = profile.age || "";
+    document.getElementById("profileGender").value = profile.gender || "";
+    document.getElementById("profilePhone").value = profile.phone || "";
+    document.getElementById("profileAddress").value = profile.address || "";
+}
 
-        const dateInput = document.getElementById('date');
-        if (dateInput) {
-            dateInput.min = new Date().toISOString().split('T')[0];
-        }
-        
-        // Check if user is logged in
-        const loggedIn = sessionStorage.getItem('logged_in');
-        const user = sessionStorage.getItem('user');
-        
-        console.log("🔍 Login status:", { loggedIn, userExists: !!user });
-        
-        if (user) {
-            try {
-                const userData = JSON.parse(user);
-                console.log("👤 User data loaded:", userData);
-                
-                // Auto-fill patient name if available
-                const patientInput = document.getElementById('patient');
-                if (patientInput && userData.name) {
-                    patientInput.value = userData.name;
-                    console.log("✅ Auto-filled patient name:", userData.name);
-                }
-            } catch (e) {
-                console.error("Error parsing user data:", e);
-            }
+async function savePatientProfile(event) {
+    event.preventDefault();
+    const payload = {
+        name: document.getElementById("profileName").value.trim(),
+        age: document.getElementById("profileAge").value || null,
+        gender: document.getElementById("profileGender").value,
+        phone: document.getElementById("profilePhone").value.trim(),
+        address: document.getElementById("profileAddress").value.trim()
+    };
+    try {
+        const result = await apiFetch("/profile", { method: "PUT", body: JSON.stringify(payload) });
+        showMessage(result.message);
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+function doctorAvailabilityText(doctor) {
+    if (!doctor.is_active) return "Inactive";
+    if (!doctor.is_available || !doctor.available_days || !doctor.start_time || !doctor.end_time) return "Unavailable";
+    return `Available · ${doctor.available_days} · ${doctor.start_time}–${doctor.end_time}`;
+}
+
+async function loadPatientDoctors() {
+    const { doctors } = await apiFetch("/doctors");
+    const select = document.getElementById("doctorSelect");
+    select.innerHTML = '<option value="">Choose an available doctor</option>';
+    doctors.forEach(doctor => {
+        const option = document.createElement("option");
+        option.value = doctor.id;
+        option.textContent = `${doctor.name} (${doctor.specialization || "Unspecified"})`;
+        option.disabled = !doctor.is_available || !doctor.available_days || !doctor.start_time || !doctor.end_time;
+        select.appendChild(option);
+    });
+
+    const directory = document.getElementById("doctorDirectory");
+    if (!doctors.length) {
+        directory.innerHTML = '<p class="empty-state">No doctors are currently listed.</p>';
+        return;
+    }
+    directory.innerHTML = doctors.map(doctor => `
+        <article class="directory-card">
+            <h3>${escapeHtml(doctor.name)}</h3>
+            <p><strong>Specialization:</strong> ${escapeHtml(doctor.specialization || "Not specified")}</p>
+            <p><strong>Phone:</strong> ${escapeHtml(doctor.phone || "Not provided")}</p>
+            <p><strong>Email:</strong> ${escapeHtml(doctor.email || "Not provided")}</p>
+            <p><strong>Schedule:</strong> ${escapeHtml(doctor.available_days || "Not configured")}
+                ${doctor.start_time && doctor.end_time ? `${escapeHtml(doctor.start_time)}–${escapeHtml(doctor.end_time)}` : ""}</p>
+            <span class="availability ${doctor.is_available && doctor.available_days && doctor.start_time ? "available" : "unavailable"}">
+                ${escapeHtml(doctorAvailabilityText(doctor))}
+            </span>
+        </article>`).join("");
+}
+
+async function loadSlotOptions(dateInput) {
+    const row = dateInput.closest(".preferred-slot");
+    const select = row.querySelector(".slot-time");
+    const doctorId = document.getElementById("doctorSelect").value;
+    const slotDate = dateInput.value;
+    select.innerHTML = '<option value="">Loading times...</option>';
+    select.disabled = true;
+    if (!doctorId || !slotDate) {
+        select.innerHTML = '<option value="">Choose doctor and date first</option>';
+        select.disabled = false;
+        return;
+    }
+    try {
+        const { slots } = await apiFetch(`/doctors/${doctorId}/availability?date=${encodeURIComponent(slotDate)}`);
+        select.innerHTML = '<option value="">Choose an available time</option>';
+        if (!slots.length) {
+            select.innerHTML = '<option value="">No available times on this date</option>';
         } else {
-            console.warn("⚠️ No user logged in");
+            slots.forEach(slot => {
+                const option = document.createElement("option");
+                option.value = slot;
+                option.textContent = slot;
+                select.appendChild(option);
+            });
         }
-        
-        // Load patient details from session storage
-        const patientDetails = sessionStorage.getItem('patientDetails');
-        if (patientDetails) {
-            try {
-                const data = JSON.parse(patientDetails);
-                console.log("📋 Patient details loaded:", data);
-                
-                if (data.name) document.getElementById('patient').value = data.name;
-                if (data.age) document.getElementById('age').value = data.age;
-                if (data.gender) document.getElementById('gender').value = data.gender;
-            } catch (e) {
-                console.error("Error loading patient details:", e);
-            }
-        }
+    } catch (error) {
+        select.innerHTML = '<option value="">Unable to load times</option>';
+        showMessage(error.message);
+    } finally {
+        select.disabled = false;
     }
-    
-    // ========== PATIENT DETAILS PAGE ==========
-    if (currentPath.includes('patient') || currentPath.includes('patient.html')) {
-        console.log("👤 Patient details page detected");
-        
-        // Check if user is logged in
-        const user = sessionStorage.getItem('user');
-        if (user) {
-            try {
-                const userData = JSON.parse(user);
-                console.log("👤 User data loaded:", userData);
-                
-                if (userData.name) document.getElementById('name').value = userData.name;
-                if (userData.email) document.getElementById('email').value = userData.email;
-            } catch (e) {
-                console.error("Error parsing user data:", e);
-            }
+}
+
+async function submitAppointmentRequest(event) {
+    event.preventDefault();
+    const doctorId = Number(document.getElementById("doctorSelect").value);
+    const slots = [];
+    for (const row of document.querySelectorAll(".preferred-slot")) {
+        const dateInput = row.querySelector(".slot-date");
+        const timeSelect = row.querySelector(".slot-time");
+        if (!dateInput.value && !timeSelect.value) continue;
+        if (!dateInput.value || !timeSelect.value) {
+            showMessage("Choose both a date and available time for each preferred slot.");
+            return;
         }
-        
-        // Load existing patient details
-        const patientDetails = sessionStorage.getItem('patientDetails');
-        if (patientDetails) {
-            try {
-                const data = JSON.parse(patientDetails);
-                console.log("📋 Patient details loaded:", data);
-                
-                if (data.name) document.getElementById('name').value = data.name;
-                if (data.age) document.getElementById('age').value = data.age;
-                if (data.gender) document.getElementById('gender').value = data.gender;
-                if (data.phone) document.getElementById('phone').value = data.phone;
-                if (data.email) document.getElementById('email').value = data.email;
-                if (data.address) document.getElementById('address').value = data.address;
-            } catch (e) {
-                console.error("Error loading patient details:", e);
-            }
-        }
+        slots.push({ date: dateInput.value, time: timeSelect.value });
     }
-    
-    // ========== LOGIN PAGE ==========
-    if (currentPath.includes('login') || currentPath.includes('login.html')) {
-        console.log("🔐 Login page detected");
-        // Check if already logged in
-        if (sessionStorage.getItem('logged_in') === 'true') {
-            console.log("⚠️ User already logged in, redirecting to appointment");
-            window.location.href = "/appointment";
-        }
+    if (slots.length < 2 || slots.length > 3) {
+        showMessage("Submit two or three preferred slots.");
+        return;
     }
-    
-    // ========== REGISTER PAGE ==========
-    if (currentPath.includes('register') || currentPath.includes('register.html')) {
-        console.log("📝 Register page detected");
+    try {
+        const result = await apiFetch("/appointments", {
+            method: "POST",
+            body: JSON.stringify({
+                doctor_id: doctorId,
+                slots,
+                reason: document.getElementById("appointmentReason").value.trim()
+            })
+        });
+        showMessage(result.message);
+        document.getElementById("appointmentRequestForm").reset();
+        document.querySelectorAll(".slot-time").forEach(select => {
+            select.innerHTML = '<option value="">Choose date first</option>';
+        });
+        await loadPatientAppointments();
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+function statusBadge(status) {
+    const safeStatus = String(status || "pending").toLowerCase();
+    return `<span class="status-badge status-${escapeHtml(safeStatus)}">${escapeHtml(safeStatus)}</span>`;
+}
+
+async function loadPatientAppointments() {
+    const target = document.getElementById("patientAppointments");
+    const { appointments } = await apiFetch("/appointments/mine");
+    if (!appointments.length) {
+        target.innerHTML = '<p class="empty-state">You have no appointment requests or appointments yet.</p>';
+        return;
+    }
+    target.innerHTML = appointments.map(appointment => {
+        const preferences = (appointment.preferences || []).map(preference =>
+            `<li>${escapeHtml(preference.slot_date)} at ${escapeHtml(preference.slot_time)}</li>`).join("");
+        const alternatives = (appointment.alternatives || [])
+            .filter(alternative => alternative.status === "proposed")
+            .map(alternative => `
+                <li>${escapeHtml(alternative.proposed_date)} at ${escapeHtml(alternative.proposed_time)}
+                    <button class="btn btn-secondary btn-small" onclick="requestAlternative(${appointment.id}, ${alternative.id})">
+                        Request this alternative
+                    </button>
+                </li>`).join("");
+        const notices = (appointment.notifications || []).map(notification =>
+            `<li>${escapeHtml(notification.message)} <small>${escapeHtml(notification.created_at)}</small></li>`).join("");
+        const selected = appointment.status === "confirmed" && appointment.appointment_date
+            ? `<p><strong>Approved appointment:</strong> ${escapeHtml(appointment.appointment_date)} at ${escapeHtml(appointment.appointment_time)}</p>`
+            : "";
+        const cancel = ["pending", "confirmed"].includes(appointment.status)
+            ? `<button class="btn btn-danger btn-small" onclick="cancelPatientAppointment(${appointment.id})">Cancel</button>`
+            : "";
+        return `<article class="appointment-card">
+            <div class="appointment-card-header">
+                <h3>${escapeHtml(appointment.doctor_name || "Doctor")} · ${escapeHtml(appointment.doctor_specialization || "")}</h3>
+                ${statusBadge(appointment.status)}
+            </div>
+            <p><strong>Request submitted:</strong> ${escapeHtml(appointment.created_at || "")}</p>
+            ${selected}
+            <p><strong>Preferred slots:</strong></p><ol>${preferences || "<li>No preferences recorded</li>"}</ol>
+            ${alternatives ? `<p><strong>Alternative times suggested:</strong></p><ul>${alternatives}</ul>` : ""}
+            ${appointment.reason ? `<p><strong>Reason:</strong> ${escapeHtml(appointment.reason)}</p>` : ""}
+            <p><strong>Status updates:</strong></p><ul class="notification-list">${notices || "<li>No updates yet</li>"}</ul>
+            ${cancel}
+        </article>`;
+    }).join("");
+}
+
+async function requestAlternative(appointmentId, alternativeId) {
+    try {
+        const result = await apiFetch(`/appointments/${appointmentId}/alternatives/${alternativeId}/request`, { method: "POST" });
+        showMessage(result.message);
+        await loadPatientAppointments();
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function cancelPatientAppointment(appointmentId) {
+    if (!window.confirm("Cancel this appointment request or confirmed appointment?")) return;
+    try {
+        const result = await apiFetch(`/appointments/${appointmentId}/cancel`, { method: "POST" });
+        showMessage(result.message);
+        await loadPatientAppointments();
+        await refreshDoctorAvailability();
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function refreshDoctorAvailability() {
+    const doctorId = document.getElementById("doctorSelect").value;
+    if (!doctorId) return;
+    for (const input of document.querySelectorAll(".slot-date")) {
+        if (input.value) await loadSlotOptions(input);
+    }
+}
+
+function setMinimumDates() {
+    document.querySelectorAll('input[type="date"]').forEach(input => {
+        input.min = localDateString();
+    });
+}
+
+async function initializePatientDashboard() {
+    setMinimumDates();
+    document.getElementById("profileForm").addEventListener("submit", savePatientProfile);
+    document.getElementById("appointmentRequestForm").addEventListener("submit", submitAppointmentRequest);
+    document.getElementById("doctorSelect").addEventListener("change", refreshDoctorAvailability);
+    document.querySelectorAll(".slot-date").forEach(input => input.addEventListener("change", () => loadSlotOptions(input)));
+    await Promise.all([loadPatientProfile(), loadPatientDoctors(), loadPatientAppointments()]);
+}
+
+async function loadAdminDoctors() {
+    const { doctors } = await apiFetch("/doctors");
+    const body = document.getElementById("doctorTableBody");
+    const blockoutSelect = document.getElementById("blockoutDoctor");
+    if (!doctors.length) {
+        body.innerHTML = '<tr><td colspan="6" class="text-center">No doctors have been added.</td></tr>';
+    } else {
+        body.innerHTML = doctors.map(doctor => `
+            <tr>
+                <td>${escapeHtml(doctor.name)}</td>
+                <td>${escapeHtml(doctor.specialization || "")}</td>
+                <td>${escapeHtml(doctor.phone || "")}<br>${escapeHtml(doctor.email || "")}</td>
+                <td>${escapeHtml(doctor.available_days || "Not configured")}<br>
+                    ${escapeHtml(doctor.start_time || "")}${doctor.end_time ? `–${escapeHtml(doctor.end_time)}` : ""}</td>
+                <td>${escapeHtml(doctorAvailabilityText(doctor))}</td>
+                <td class="action-cell">
+                    <button class="btn btn-primary btn-small" onclick="editDoctor(${doctor.id})">Edit</button>
+                    <button class="btn btn-info btn-small" onclick="toggleDoctorAvailability(${doctor.id}, ${!doctor.is_available})">
+                        Set ${doctor.is_available ? "Unavailable" : "Available"}
+                    </button>
+                    ${doctor.is_active ? `<button class="btn btn-danger btn-small" onclick="deactivateDoctor(${doctor.id})">Remove</button>` : ""}
+                </td>
+            </tr>`).join("");
+    }
+    const activeDoctors = doctors.filter(doctor => doctor.is_active);
+    blockoutSelect.innerHTML = '<option value="">Select a doctor</option>' +
+        activeDoctors.map(doctor => `<option value="${doctor.id}">${escapeHtml(doctor.name)}</option>`).join("");
+    await loadBlockouts();
+}
+
+async function saveDoctor(event) {
+    event.preventDefault();
+    const id = document.getElementById("doctorId").value;
+    const payload = {
+        name: document.getElementById("doctorName").value.trim(),
+        specialization: document.getElementById("doctorSpecialization").value.trim(),
+        phone: document.getElementById("doctorPhone").value.trim(),
+        email: document.getElementById("doctorEmail").value.trim(),
+        available_days: Array.from(document.querySelectorAll('input[name="doctorDay"]:checked')).map(item => item.value),
+        start_time: document.getElementById("workingStart").value,
+        end_time: document.getElementById("workingEnd").value,
+        is_available: document.getElementById("doctorAvailable").checked
+    };
+    try {
+        const result = await apiFetch(id ? `/doctors/${id}` : "/doctors", {
+            method: id ? "PUT" : "POST",
+            body: JSON.stringify(payload)
+        });
+        showMessage(result.message);
+        resetDoctorForm();
+        await loadAdminDoctors();
+        await loadAdminAppointments();
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+function resetDoctorForm() {
+    document.getElementById("doctorForm").reset();
+    document.getElementById("doctorId").value = "";
+    document.getElementById("doctorSaveButton").textContent = "Add Doctor";
+    document.getElementById("cancelDoctorEdit").hidden = true;
+}
+
+async function editDoctor(doctorId) {
+    const { doctors } = await apiFetch("/doctors");
+    const doctor = doctors.find(item => item.id === doctorId);
+    if (!doctor) return;
+    document.getElementById("doctorId").value = doctor.id;
+    document.getElementById("doctorName").value = doctor.name || "";
+    document.getElementById("doctorSpecialization").value = doctor.specialization || "";
+    document.getElementById("doctorPhone").value = doctor.phone || "";
+    document.getElementById("doctorEmail").value = doctor.email || "";
+    document.getElementById("workingStart").value = doctor.start_time || "";
+    document.getElementById("workingEnd").value = doctor.end_time || "";
+    document.getElementById("doctorAvailable").checked = Boolean(doctor.is_available);
+    document.querySelectorAll('input[name="doctorDay"]').forEach(input => {
+        input.checked = (doctor.available_days || "").split(",").includes(input.value);
+    });
+    document.getElementById("doctorSaveButton").textContent = "Save Doctor";
+    document.getElementById("cancelDoctorEdit").hidden = false;
+    document.getElementById("doctorForm").scrollIntoView({ behavior: "smooth" });
+}
+
+async function toggleDoctorAvailability(doctorId, isAvailable) {
+    const { doctors } = await apiFetch("/doctors");
+    const doctor = doctors.find(item => item.id === doctorId);
+    if (!doctor) return;
+    try {
+        const result = await apiFetch(`/doctors/${doctorId}`, {
+            method: "PUT",
+            body: JSON.stringify({
+                name: doctor.name,
+                specialization: doctor.specialization,
+                phone: doctor.phone,
+                email: doctor.email,
+                available_days: (doctor.available_days || "").split(",").filter(Boolean),
+                start_time: doctor.start_time,
+                end_time: doctor.end_time,
+                is_available: isAvailable
+            })
+        });
+        showMessage(result.message);
+        await loadAdminDoctors();
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function deactivateDoctor(doctorId) {
+    if (!window.confirm("Remove this doctor from the active directory? Existing appointment history will be preserved.")) return;
+    try {
+        const result = await apiFetch(`/doctors/${doctorId}`, { method: "DELETE" });
+        showMessage(result.message);
+        await loadAdminDoctors();
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function loadBlockouts() {
+    const doctorId = document.getElementById("blockoutDoctor").value;
+    const target = document.getElementById("blockoutList");
+    if (!doctorId) {
+        target.innerHTML = '<p class="text-muted">Select a doctor to view blocked dates and times.</p>';
+        return;
+    }
+    const { blockouts } = await apiFetch(`/doctors/${doctorId}/blockouts`);
+    if (!blockouts.length) {
+        target.innerHTML = '<p class="empty-state">No blocked dates or times.</p>';
+        return;
+    }
+    target.innerHTML = `<table class="admin-table"><thead><tr><th>Date</th><th>Time</th><th>Reason</th><th></th></tr></thead><tbody>
+        ${blockouts.map(item => `<tr><td>${escapeHtml(item.blocked_date)}</td>
+        <td>${item.start_time ? `${escapeHtml(item.start_time)}–${escapeHtml(item.end_time)}` : "Full day"}</td>
+        <td>${escapeHtml(item.reason || "")}</td><td><button class="btn btn-danger btn-small" onclick="removeBlockout(${item.id})">Remove</button></td></tr>`).join("")}
+        </tbody></table>`;
+}
+
+async function createBlockout(event) {
+    event.preventDefault();
+    const doctorId = document.getElementById("blockoutDoctor").value;
+    try {
+        const result = await apiFetch(`/doctors/${doctorId}/blockouts`, {
+            method: "POST",
+            body: JSON.stringify({
+                date: document.getElementById("blockoutDate").value,
+                start_time: document.getElementById("blockoutStart").value || null,
+                end_time: document.getElementById("blockoutEnd").value || null,
+                reason: document.getElementById("blockoutReason").value.trim()
+            })
+        });
+        showMessage(result.message);
+        document.getElementById("blockoutForm").reset();
+        await loadBlockouts();
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function removeBlockout(blockoutId) {
+    try {
+        const result = await apiFetch(`/doctor-blockouts/${blockoutId}`, { method: "DELETE" });
+        showMessage(result.message);
+        await loadBlockouts();
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function loadAdminAppointments() {
+    const { appointments } = await apiFetch("/appointments/all");
+    const body = document.getElementById("appointmentTableBody");
+    if (!appointments.length) {
+        body.innerHTML = '<tr><td colspan="5" class="text-center">No appointment requests or appointments.</td></tr>';
+    } else {
+        body.innerHTML = appointments.map(appointment => {
+            const preferences = (appointment.preferences || []).map(preference =>
+                `<option value="${preference.id}">${escapeHtml(preference.slot_date)} at ${escapeHtml(preference.slot_time)}</option>`).join("");
+            const pendingActions = appointment.status === "pending" ? `
+                ${preferences ? `<select id="approval-${appointment.id}" aria-label="Choose preferred slot">${preferences}</select>
+                <button class="btn btn-success btn-small" onclick="approveAppointment(${appointment.id})">Approve selected slot</button>` : "<p>No preferred slots recorded.</p>"}
+                <button class="btn btn-danger btn-small" onclick="rejectAppointment(${appointment.id})">Reject</button>
+                <form class="alternative-form" onsubmit="return suggestAlternative(event, ${appointment.id})">
+                    <label>Suggest alternative date/time</label>
+                    <input type="date" name="date" min="${localDateString()}" required>
+                    <input type="time" name="time" required>
+                    <button class="btn btn-secondary btn-small" type="submit">Suggest</button>
+                </form>` : "";
+            const statusActions = appointment.status === "confirmed" ? `
+                <button class="btn btn-info btn-small" onclick="setAppointmentStatus(${appointment.id}, 'completed')">Mark completed</button>
+                <button class="btn btn-danger btn-small" onclick="setAppointmentStatus(${appointment.id}, 'cancelled')">Cancel</button>` : "";
+            const patient = `<strong>${escapeHtml(appointment.patient_name || "Patient")}</strong><br>
+                ${escapeHtml(appointment.patient_email || "")}<br>${escapeHtml(appointment.patient_phone || "")}
+                ${appointment.patient_age ? `<br>Age ${escapeHtml(appointment.patient_age)}` : ""}
+                ${appointment.patient_gender ? ` · ${escapeHtml(appointment.patient_gender)}` : ""}
+                ${appointment.reason ? `<br><small>${escapeHtml(appointment.reason)}</small>` : ""}`;
+            const preferenceList = appointment.preferences && appointment.preferences.length
+                ? `<ol>${appointment.preferences.map(item => `<li>${escapeHtml(item.slot_date)} at ${escapeHtml(item.slot_time)}</li>`).join("")}</ol>`
+                : "No preferences";
+            return `<tr>
+                <td>${patient}</td>
+                <td>${escapeHtml(appointment.doctor_name || "—")}<br>${escapeHtml(appointment.doctor_specialization || "")}</td>
+                <td>${preferenceList}${(appointment.alternatives || []).filter(item => item.status === "proposed").map(item =>
+                    `<p>Alternative suggested: ${escapeHtml(item.proposed_date)} at ${escapeHtml(item.proposed_time)}</p>`).join("")}</td>
+                <td>${appointment.status === "confirmed" && appointment.appointment_date ? `${escapeHtml(appointment.appointment_date)} at ${escapeHtml(appointment.appointment_time)}` : "—"}</td>
+                <td>${statusBadge(appointment.status)}<div class="admin-row-actions">${pendingActions}${statusActions}</div></td>
+            </tr>`;
+        }).join("");
+    }
+    const count = status => appointments.filter(item => item.status === status).length;
+    document.getElementById("pendingAppointments").textContent = count("pending");
+    document.getElementById("confirmedAppointments").textContent = count("confirmed");
+    document.getElementById("rejectedAppointments").textContent = count("rejected");
+    document.getElementById("cancelledAppointments").textContent = count("cancelled");
+    document.getElementById("completedAppointments").textContent = count("completed");
+}
+
+async function approveAppointment(appointmentId) {
+    const preferenceId = Number(document.getElementById(`approval-${appointmentId}`).value);
+    if (!preferenceId || !window.confirm("Approve and reserve this preferred slot?")) return;
+    try {
+        const result = await apiFetch(`/appointments/${appointmentId}/approve`, {
+            method: "POST",
+            body: JSON.stringify({ preference_id: preferenceId })
+        });
+        showMessage(result.message);
+        await Promise.all([loadAdminAppointments(), loadBlockouts()]);
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function rejectAppointment(appointmentId) {
+    if (!window.confirm("Reject this appointment request? No preferred slot will be reserved.")) return;
+    try {
+        const result = await apiFetch(`/appointments/${appointmentId}/reject`, { method: "POST", body: JSON.stringify({}) });
+        showMessage(result.message);
+        await loadAdminAppointments();
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function suggestAlternative(event, appointmentId) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    try {
+        const result = await apiFetch(`/appointments/${appointmentId}/alternatives`, {
+            method: "POST",
+            body: JSON.stringify({
+                date: form.elements.date.value,
+                time: form.elements.time.value
+            })
+        });
+        showMessage(result.message);
+        form.reset();
+        await loadAdminAppointments();
+    } catch (error) {
+        showMessage(error.message);
+    }
+    return false;
+}
+
+async function setAppointmentStatus(appointmentId, status) {
+    if (!window.confirm(`Mark this appointment ${status}?`)) return;
+    try {
+        const result = await apiFetch(`/appointments/${appointmentId}/status`, {
+            method: "PUT",
+            body: JSON.stringify({ status })
+        });
+        showMessage(result.message);
+        await loadAdminAppointments();
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function loadAdminPatients() {
+    const { patients } = await apiFetch("/patients");
+    const body = document.getElementById("patientTableBody");
+    if (!patients.length) {
+        body.innerHTML = '<tr><td colspan="5" class="text-center">No registered patients.</td></tr>';
+        return;
+    }
+    body.innerHTML = patients.map(patient => `
+        <tr>
+            <td>${escapeHtml(patient.name)}</td>
+            <td>${escapeHtml(patient.email)}<br>${escapeHtml(patient.phone || "")}</td>
+            <td>${escapeHtml(patient.age || "—")} / ${escapeHtml(patient.gender || "—")}</td>
+            <td>${escapeHtml(patient.address || "—")}</td>
+            <td><button class="btn btn-primary btn-small" onclick="viewPatientHistory(${patient.id})">View history</button></td>
+        </tr>`).join("");
+    document.getElementById("totalPatients").textContent = patients.length;
+}
+
+async function viewPatientHistory(patientId) {
+    const target = document.getElementById("patientHistory");
+    try {
+        const { appointments } = await apiFetch(`/patients/${patientId}/appointments`);
+        target.innerHTML = `<h3>Appointment History</h3>${appointments.length ? `<ul>${
+            appointments.map(item => `<li>${escapeHtml(item.doctor_name || "Doctor")} — ${statusBadge(item.status)}
+            ${item.status === "confirmed" && item.appointment_date ? `${escapeHtml(item.appointment_date)} at ${escapeHtml(item.appointment_time)}` : "No approved time"}
+            ${item.preferences && item.preferences.length ? ` · Preferences: ${item.preferences.map(pref => `${escapeHtml(pref.slot_date)} ${escapeHtml(pref.slot_time)}`).join(", ")}` : ""}</li>`).join("")
+        }</ul>` : '<p class="empty-state">No appointment history for this patient.</p>'}`;
+        target.scrollIntoView({ behavior: "smooth" });
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function refreshAdminDashboard() {
+    try {
+        await Promise.all([loadAdminDoctors(), loadAdminAppointments(), loadAdminPatients()]);
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    const path = window.location.pathname;
+    if (path === "/admin-login") {
+        document.getElementById("adminLoginForm").addEventListener("submit", adminLogin);
+    }
+    if (path === "/patient" || path === "/patient.html") {
+        initializePatientDashboard().catch(error => showMessage(error.message));
+        window.setInterval(() => loadPatientAppointments().catch(error => console.error(error)), 30000);
+    }
+    if (path === "/admin" || path === "/admin.html") {
+        document.getElementById("doctorForm").addEventListener("submit", saveDoctor);
+        document.getElementById("cancelDoctorEdit").addEventListener("click", resetDoctorForm);
+        document.getElementById("blockoutForm").addEventListener("submit", createBlockout);
+        document.getElementById("blockoutDoctor").addEventListener("change", () => loadBlockouts().catch(error => showMessage(error.message)));
+        setMinimumDates();
+        refreshAdminDashboard();
+        window.setInterval(() => refreshAdminDashboard(), 30000);
     }
 });
 
-// ============================================
-// UTILITY FUNCTIONS
-// ============================================
-
-// Check if user is logged in (for protected pages)
-function isLoggedIn() {
-    const loggedIn = sessionStorage.getItem('logged_in') === 'true';
-    console.log("🔍 isLoggedIn:", loggedIn);
-    return loggedIn;
-}
-
-// Get current user
-function getCurrentUser() {
-    const user = sessionStorage.getItem('user');
-    if (user) {
-        try {
-            return JSON.parse(user);
-        } catch (e) {
-            console.error("Error parsing user:", e);
-            return null;
-        }
-    }
-    return null;
-}
-
-// Redirect to login if not logged in
-function requireLogin() {
-    if (!isLoggedIn()) {
-        console.warn("⚠️ User not logged in, redirecting to login");
-        alert("Please login to access this page.");
-        window.location.href = "/login";
-        return false;
-    }
-    return true;
-}
-
-// ============================================
-// CONSOLE LOG FOR DEBUGGING
-// ============================================
-console.log("✅ Patient Appointment System loaded successfully!");
-console.log("📡 API Base URL:", API_BASE);
-console.log("👤 User logged in:", isLoggedIn());
-console.log("🔍 Current path:", window.location.pathname);
-
-// Export functions for global use
 window.validateRegister = validateRegister;
 window.validateLogin = validateLogin;
-window.savePatientDetails = savePatientDetails;
-window.validateAppointment = validateAppointment;
-window.loadDoctors = loadDoctors;
-window.viewPatients = viewPatients;
-window.viewAllAppointments = viewAllAppointments;
-window.addDoctor = addDoctor;
-window.rejectAppointment = rejectAppointment;
-window.updateStatus = updateStatus;
-window.deleteAppointment = deleteAppointment;
-window.refreshDashboard = refreshDashboard;
 window.logout = logout;
-window.isLoggedIn = isLoggedIn;
-window.getCurrentUser = getCurrentUser;
-window.requireLogin = requireLogin;
+window.approveAppointment = approveAppointment;
+window.rejectAppointment = rejectAppointment;
+window.suggestAlternative = suggestAlternative;
+window.setAppointmentStatus = setAppointmentStatus;
+window.requestAlternative = requestAlternative;
+window.cancelPatientAppointment = cancelPatientAppointment;
+window.editDoctor = editDoctor;
+window.toggleDoctorAvailability = toggleDoctorAvailability;
+window.deactivateDoctor = deactivateDoctor;
+window.removeBlockout = removeBlockout;
+window.viewPatientHistory = viewPatientHistory;

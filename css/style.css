@@ -166,6 +166,197 @@ hr {
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
 }
 
+.patient-dashboard {
+    background: white;
+    padding: 40px;
+    border-radius: 15px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+}
+
+.dashboard-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 20px;
+    margin-bottom: 25px;
+}
+
+.dashboard-header .subtitle {
+    margin-bottom: 0;
+}
+
+.dashboard-section {
+    margin: 25px 0;
+    padding: 25px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    background: #fff;
+}
+
+.dashboard-section h2 {
+    margin-bottom: 15px;
+}
+
+.dashboard-section > .text-muted {
+    margin-bottom: 16px;
+}
+
+.dashboard-section .form-row {
+    gap: 16px;
+}
+
+.directory-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 16px;
+}
+
+.directory-card,
+.appointment-card {
+    padding: 18px;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #f7fafc;
+}
+
+.directory-card h3,
+.appointment-card h3 {
+    margin-bottom: 10px;
+    color: #2d3748;
+}
+
+.directory-card p,
+.appointment-card p {
+    margin: 7px 0;
+    color: #4a5568;
+    overflow-wrap: anywhere;
+}
+
+.availability {
+    display: inline-block;
+    margin-top: 8px;
+    padding: 5px 10px;
+    border-radius: 16px;
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+.availability.available {
+    color: #22543d;
+    background: #c6f6d5;
+}
+
+.availability.unavailable {
+    color: #9b2c2c;
+    background: #fed7d7;
+}
+
+.appointment-card {
+    margin: 14px 0;
+}
+
+.appointment-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+}
+
+.notification-list,
+.appointment-card ol,
+.appointment-card ul {
+    padding-left: 22px;
+    color: #4a5568;
+}
+
+.notification-list small {
+    color: #718096;
+}
+
+.preferred-slots {
+    margin: 14px 0;
+}
+
+.preferred-slot {
+    padding: 12px;
+    margin: 10px 0;
+    border-radius: 8px;
+    background: #f7fafc;
+}
+
+.day-picker {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 18px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 12px;
+    margin: 0 0 18px;
+}
+
+.day-picker legend {
+    padding: 0 6px;
+    font-weight: 600;
+}
+
+.day-picker label,
+.inline-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.day-picker input,
+.inline-check input {
+    width: auto;
+}
+
+.inline-check {
+    margin: 4px 0 18px;
+}
+
+.form-actions,
+.admin-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.admin-row-actions select,
+.admin-row-actions button,
+.alternative-form {
+    margin: 5px 0;
+}
+
+.alternative-form {
+    display: grid;
+    gap: 7px;
+    max-width: 240px;
+}
+
+.action-cell {
+    min-width: 220px;
+}
+
+.btn-small {
+    padding: 7px 11px;
+    font-size: 0.85rem;
+}
+
+.empty-state {
+    padding: 16px;
+    color: #718096;
+    text-align: center;
+    background: #f7fafc;
+    border-radius: 8px;
+}
+
+.dashboard-footer {
+    margin-top: 25px;
+    text-align: center;
+}
+
 .welcome-section {
     background: white;
     padding: 30px;
@@ -465,6 +656,18 @@ footer p {
     .patient-details-container,
     .admin-container {
         padding: 20px;
+    }
+
+    .patient-dashboard {
+        padding: 20px;
+    }
+
+    .dashboard-section {
+        padding: 16px;
+    }
+
+    .dashboard-header {
+        flex-direction: column;
     }
 
     .form-row {

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Administrator Login</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+    <div class="container">
+        <div class="auth-container">
+            <h1>🛡️ Administrator Login</h1>
+            <p class="auth-subtitle">Sign in to manage the appointment system</p>
+            <form id="adminLoginForm">
+                <div class="form-group">
+                    <label for="adminUsername">Administrator Email</label>
+                    <input id="adminUsername" type="email" autocomplete="username" required>
+                </div>
+                <div class="form-group">
+                    <label for="adminPassword">Password</label>
+                    <input id="adminPassword" type="password" autocomplete="current-password" required>
+                </div>
+                <button type="submit" class="btn btn-admin btn-full">Administrator Login</button>
+            </form>
+            <div class="auth-links">
+                <p><a href="/login" class="link">Patient login</a></p>
+                <p><a href="/" class="link">← Back to Home</a></p>
+            </div>
+        </div>
+    </div>
+    <script src="/script.js"></script>
+</body>
+</html>

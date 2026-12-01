@@ -1,4 +1,3 @@
--- SQLite
--- Insert Admin Details
-INSERT INTO admins (username, password)
-VALUES ('admin', 'admin123');
+-- Administrator accounts are created interactively with:
+-- flask --app app create-admin
+-- No default administrator credentials are inserted by this project.

@@ -3,78 +3,134 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Admin Dashboard</title>
+    <title>Administrator Dashboard</title>
     <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
     <div class="container">
-        <div class="admin-container">
-            <header class="admin-header">
-                <h1>🛡️ Admin Dashboard</h1>
-                <p class="subtitle">Manage patients, appointments, and doctors</p>
+        <main class="admin-container">
+            <header class="dashboard-header">
+                <div>
+                    <h1>🛡️ Administrator Dashboard</h1>
+                    <p class="subtitle">Manage doctors, availability, requests, and patients</p>
+                </div>
+                <button type="button" class="btn btn-danger" onclick="logout()">Logout</button>
             </header>
 
             <div class="admin-stats">
-                <div class="stat-card">
-                    <h3>Total Patients</h3>
-                    <p class="stat-number" id="totalPatients">0</p>
-                </div>
-                <div class="stat-card">
-                    <h3>Total Appointments</h3>
-                    <p class="stat-number" id="totalAppointments">0</p>
-                </div>
-                <div class="stat-card">
-                    <h3>Pending</h3>
-                    <p class="stat-number" id="pendingAppointments">0</p>
-                </div>
-                <div class="stat-card">
-                    <h3>Confirmed</h3>
-                    <p class="stat-number" id="confirmedAppointments">0</p>
-                </div>
+                <div class="stat-card"><h3>Patients</h3><p class="stat-number" id="totalPatients">0</p></div>
+                <div class="stat-card"><h3>Pending Requests</h3><p class="stat-number" id="pendingAppointments">0</p></div>
+                <div class="stat-card"><h3>Confirmed</h3><p class="stat-number" id="confirmedAppointments">0</p></div>
+                <div class="stat-card"><h3>Rejected</h3><p class="stat-number" id="rejectedAppointments">0</p></div>
+                <div class="stat-card"><h3>Cancelled</h3><p class="stat-number" id="cancelledAppointments">0</p></div>
+                <div class="stat-card"><h3>Completed</h3><p class="stat-number" id="completedAppointments">0</p></div>
             </div>
 
-            <div class="admin-menu">
-                <h2>Admin Menu</h2>
-                <div class="admin-buttons">
-                    <button type="button" onclick="viewPatients()" class="btn btn-primary">View Patients</button>
-                    <button type="button" onclick="viewAllAppointments()" class="btn btn-success">View Appointments</button>
-                    <button type="button" onclick="addDoctor()" class="btn btn-secondary">Add Doctor</button>
-                    <button type="button" onclick="rejectAppointment()" class="btn btn-danger">Reject Appointment</button>
-                    <button type="button" onclick="refreshDashboard()" class="btn btn-info">Refresh Data</button>
-                </div>
-            </div>
-
-            <div class="admin-table-section">
-                <h2>📋 Appointment Details</h2>
+            <section class="dashboard-section">
+                <h2>Doctor Management &amp; Working Schedule</h2>
+                <form id="doctorForm">
+                    <input type="hidden" id="doctorId">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="doctorName">Doctor Name</label>
+                            <input id="doctorName" required maxlength="120">
+                        </div>
+                        <div class="form-group">
+                            <label for="doctorSpecialization">Specialization</label>
+                            <input id="doctorSpecialization" required maxlength="120">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="doctorPhone">Phone</label>
+                            <input id="doctorPhone" type="tel" maxlength="40">
+                        </div>
+                        <div class="form-group">
+                            <label for="doctorEmail">Email</label>
+                            <input id="doctorEmail" type="email" maxlength="254">
+                        </div>
+                    </div>
+                    <fieldset class="day-picker">
+                        <legend>Working Days</legend>
+                        <label><input type="checkbox" name="doctorDay" value="Mon"> Mon</label>
+                        <label><input type="checkbox" name="doctorDay" value="Tue"> Tue</label>
+                        <label><input type="checkbox" name="doctorDay" value="Wed"> Wed</label>
+                        <label><input type="checkbox" name="doctorDay" value="Thu"> Thu</label>
+                        <label><input type="checkbox" name="doctorDay" value="Fri"> Fri</label>
+                        <label><input type="checkbox" name="doctorDay" value="Sat"> Sat</label>
+                        <label><input type="checkbox" name="doctorDay" value="Sun"> Sun</label>
+                    </fieldset>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="workingStart">Working Start</label>
+                            <input id="workingStart" type="time" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="workingEnd">Working End</label>
+                            <input id="workingEnd" type="time" required>
+                        </div>
+                    </div>
+                    <label class="inline-check"><input id="doctorAvailable" type="checkbox"> Currently available for booking</label>
+                    <div class="form-actions">
+                        <button class="btn btn-primary" type="submit" id="doctorSaveButton">Add Doctor</button>
+                        <button class="btn btn-secondary" type="button" id="cancelDoctorEdit" hidden>Cancel Edit</button>
+                    </div>
+                </form>
                 <div class="table-responsive">
-                    <table class="admin-table" id="appointmentTable">
-                        <thead>
-                            <tr>
-                                <th>ID</th>
-                                <th>Patient Name</th>
-                                <th>Doctor</th>
-                                <th>Date</th>
-                                <th>Time</th>
-                                <th>Status</th>
-                                <th>Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody id="appointmentTableBody">
-                            <tr>
-                                <td colspan="7" class="text-center">Loading appointments...</td>
-                            </tr>
-                        </tbody>
+                    <table class="admin-table">
+                        <thead><tr><th>Doctor</th><th>Specialization</th><th>Contact</th><th>Schedule</th><th>Availability</th><th>Actions</th></tr></thead>
+                        <tbody id="doctorTableBody"><tr><td colspan="6" class="text-center">Loading doctors...</td></tr></tbody>
                     </table>
                 </div>
-            </div>
+            </section>
 
-            <div class="admin-links">
-                <a href="/" class="btn btn-secondary">Home</a>
-                <a href="/login" class="btn btn-danger" onclick="logout(); return false;">Logout</a>
-            </div>
-        </div>
+            <section class="dashboard-section">
+                <h2>Block Doctor Availability</h2>
+                <form id="blockoutForm">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="blockoutDoctor">Doctor</label>
+                            <select id="blockoutDoctor" required><option value="">Select a doctor</option></select>
+                        </div>
+                        <div class="form-group">
+                            <label for="blockoutDate">Date</label>
+                            <input id="blockoutDate" type="date" required>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group"><label for="blockoutStart">Start (leave both times blank for full day)</label><input id="blockoutStart" type="time"></div>
+                        <div class="form-group"><label for="blockoutEnd">End</label><input id="blockoutEnd" type="time"></div>
+                    </div>
+                    <div class="form-group"><label for="blockoutReason">Reason (optional)</label><input id="blockoutReason" maxlength="250"></div>
+                    <button class="btn btn-secondary" type="submit">Block Availability</button>
+                </form>
+                <div id="blockoutList" class="table-responsive"></div>
+            </section>
+
+            <section class="dashboard-section">
+                <h2>Appointment Requests &amp; Overview</h2>
+                <p class="text-muted">Only approving one of the patient's preferred slots confirms and reserves that slot. Rejected and unselected preferences do not reserve time.</p>
+                <div class="table-responsive">
+                    <table class="admin-table">
+                        <thead><tr><th>Patient</th><th>Doctor</th><th>Preferred Slots</th><th>Confirmed Slot</th><th>Status / Actions</th></tr></thead>
+                        <tbody id="appointmentTableBody"><tr><td colspan="5" class="text-center">Loading requests...</td></tr></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section class="dashboard-section">
+                <h2>Registered Patients &amp; Appointment History</h2>
+                <div class="table-responsive">
+                    <table class="admin-table">
+                        <thead><tr><th>Patient</th><th>Contact</th><th>Age / Gender</th><th>Address</th><th>History</th></tr></thead>
+                        <tbody id="patientTableBody"><tr><td colspan="5" class="text-center">Loading patients...</td></tr></tbody>
+                    </table>
+                </div>
+                <div id="patientHistory"></div>
+            </section>
+            <footer class="dashboard-footer"><a href="/" class="link">← Home</a></footer>
+        </main>
     </div>
-
     <script src="/script.js"></script>
 </body>
 </html>
