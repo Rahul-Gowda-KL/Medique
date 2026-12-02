@@ -1,9 +1,12 @@
 import click
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 import sqlite3
+import threading
+import time as time_module
 from datetime import date, datetime, time, timedelta
 from functools import wraps
 
@@ -16,6 +19,9 @@ DATABASE_PATH = os.environ.get("DATABASE_PATH", os.path.join(ROOT, "hospital.db"
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 PASSWORD_MIN_LENGTH = 8
 SLOT_INTERVAL_MINUTES = 30
+REMINDER_LEAD_TIME = timedelta(hours=1)
+REMINDER_CHECK_INTERVAL_SECONDS = 60
+logger = logging.getLogger(__name__)
 
 app = Flask(__name__, template_folder="templates", static_folder=None)
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
@@ -128,6 +134,7 @@ def init_db():
     for column, definition in (
         ("doctor_id", "INTEGER REFERENCES doctors(id)"),
         ("updated_at", "TIMESTAMP"),
+        ("reminder_sent_at", "TIMESTAMP"),
     ):
         _add_column(cursor, "appointments", column, definition)
 
@@ -387,12 +394,88 @@ def _appointment_details(conn, rows):
         ]
         appointment["notifications"] = [
             dict(item) for item in conn.execute("""
-                SELECT message, created_at FROM appointment_events
+                SELECT id, message, created_at FROM appointment_events
                 WHERE appointment_id = ? ORDER BY id DESC LIMIT 10
             """, (appointment["id"],))
         ]
         appointments.append(appointment)
     return appointments
+
+
+def send_due_appointment_reminders(now=None):
+    """Persist one patient notification when a confirmed appointment is one hour away."""
+    now = now or datetime.now()
+    now_text = now.isoformat(sep=" ", timespec="seconds")
+    cutoff_text = (now + REMINDER_LEAD_TIME).isoformat(sep=" ", timespec="seconds")
+    conn = get_db_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        due_appointments = conn.execute("""
+            SELECT id, doctor_name, appointment_date, appointment_time
+            FROM appointments
+            WHERE status = 'confirmed'
+              AND reminder_sent_at IS NULL
+              AND appointment_date IS NOT NULL
+              AND appointment_time IS NOT NULL
+              AND appointment_date || ' ' || appointment_time > ?
+              AND appointment_date || ' ' || appointment_time <= ?
+        """, (now_text, cutoff_text)).fetchall()
+        for appointment in due_appointments:
+            cursor = conn.execute("""
+                UPDATE appointments SET reminder_sent_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND reminder_sent_at IS NULL AND status = 'confirmed'
+            """, (appointment["id"],))
+            if cursor.rowcount:
+                _add_event(
+                    conn,
+                    appointment["id"],
+                    "Reminder: your appointment with {} is scheduled for {} at {}.".format(
+                        appointment["doctor_name"] or "your doctor",
+                        appointment["appointment_date"],
+                        appointment["appointment_time"],
+                    ),
+                )
+        conn.commit()
+    except sqlite3.Error:
+        conn.rollback()
+        logger.exception("Could not send due appointment reminders")
+        raise
+    finally:
+        conn.close()
+
+
+_reminder_scheduler_lock = threading.Lock()
+_reminder_scheduler_started = False
+
+
+def _run_reminder_scheduler():
+    while True:
+        try:
+            send_due_appointment_reminders()
+        except sqlite3.Error:
+            pass
+        time_module.sleep(REMINDER_CHECK_INTERVAL_SECONDS)
+
+
+def _start_reminder_scheduler():
+    global _reminder_scheduler_started
+    if app.config.get("TESTING"):
+        return
+    with _reminder_scheduler_lock:
+        if _reminder_scheduler_started:
+            return
+        worker = threading.Thread(
+            target=_run_reminder_scheduler,
+            name="appointment-reminder-scheduler",
+            daemon=True,
+        )
+        worker.start()
+        _reminder_scheduler_started = True
+
+
+@app.before_request
+def start_reminder_scheduler():
+    _start_reminder_scheduler()
 
 
 @app.route("/api/register", methods=["POST"])

@@ -42,6 +42,16 @@ Set `DATABASE_PATH` to use another SQLite file. At startup, the application
 adds required schema elements and indexes without replacing existing patient,
 doctor, or appointment records.
 
+## Patient notifications
+
+After the first web request, a background scheduler checks confirmed
+appointments once per minute and records a single reminder notification when
+an appointment is within one hour. Reminder events are stored with appointment
+history and appear on the patient's dashboard. Patients can enable browser
+desktop notifications from that page; the dashboard must remain open for
+desktop alerts to appear. No email, SMS, or third-party push service is
+configured.
+
 The separate `database.db` file is not used by the Flask application.
 
 ## Tests

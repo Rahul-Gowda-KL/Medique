@@ -1,4 +1,5 @@
 const API_BASE = "/api";
+let knownPatientNotificationIds = null;
 
 async function apiFetch(endpoint, options = {}) {
     const headers = { Accept: "application/json", ...(options.headers || {}) };
@@ -235,6 +236,18 @@ function statusBadge(status) {
 async function loadPatientAppointments() {
     const target = document.getElementById("patientAppointments");
     const { appointments } = await apiFetch("/appointments/mine");
+    const notifications = appointments.flatMap(appointment => appointment.notifications || []);
+    const notificationIds = new Set(notifications.map(notification => notification.id));
+    if (knownPatientNotificationIds === null) {
+        knownPatientNotificationIds = notificationIds;
+    } else {
+        notifications.forEach(notification => {
+            if (!knownPatientNotificationIds.has(notification.id)) {
+                showBrowserNotification(notification);
+            }
+        });
+        knownPatientNotificationIds = notificationIds;
+    }
     if (!appointments.length) {
         target.innerHTML = '<p class="empty-state">You have no appointment requests or appointments yet.</p>';
         return;
@@ -272,6 +285,31 @@ async function loadPatientAppointments() {
             ${cancel}
         </article>`;
     }).join("");
+}
+
+function showBrowserNotification(notification) {
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    const alert = new Notification("MediQue appointment update", {
+        body: notification.message,
+        tag: `medique-event-${notification.id}`
+    });
+    alert.onclick = () => window.focus();
+}
+
+async function enablePatientNotifications() {
+    if (!("Notification" in window)) {
+        showMessage("This browser does not support desktop notifications.");
+        return;
+    }
+    const permission = await Notification.requestPermission();
+    const button = document.getElementById("enableNotifications");
+    if (permission === "granted") {
+        button.textContent = "Desktop notifications enabled";
+        button.disabled = true;
+        showMessage("Desktop notifications are enabled while this dashboard is open.");
+    } else {
+        showMessage("Notification permission was not granted. Appointment updates will still appear on your dashboard.");
+    }
 }
 
 async function requestAlternative(appointmentId, alternativeId) {
@@ -314,6 +352,12 @@ async function initializePatientDashboard() {
     setMinimumDates();
     document.getElementById("profileForm").addEventListener("submit", savePatientProfile);
     document.getElementById("appointmentRequestForm").addEventListener("submit", submitAppointmentRequest);
+    const notificationButton = document.getElementById("enableNotifications");
+    notificationButton.addEventListener("click", enablePatientNotifications);
+    if ("Notification" in window && Notification.permission === "granted") {
+        notificationButton.textContent = "Desktop notifications enabled";
+        notificationButton.disabled = true;
+    }
     document.getElementById("doctorSelect").addEventListener("change", refreshDoctorAvailability);
     document.querySelectorAll(".slot-date").forEach(input => input.addEventListener("change", () => loadSlotOptions(input)));
     await Promise.all([loadPatientProfile(), loadPatientDoctors(), loadPatientAppointments()]);

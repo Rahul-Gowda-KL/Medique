@@ -430,6 +430,57 @@ class AppointmentApplicationTests(unittest.TestCase):
         conn.close()
         self.assertEqual(confirmed_count, 1)
 
+    def test_confirmed_appointment_gets_one_reminder_within_one_hour(self):
+        now = system.datetime.now()
+        due_time = now + timedelta(minutes=55)
+        later_time = now + timedelta(hours=2)
+        conn = system.get_db_connection()
+        conn.execute("""
+            INSERT INTO users (name, phone, email, password)
+            VALUES ('Reminder Patient', '5550120', 'reminder@example.test', 'unused')
+        """)
+        patient_id = conn.execute(
+            "SELECT id FROM users WHERE email = 'reminder@example.test'"
+        ).fetchone()["id"]
+        appointment_ids = {}
+        for label, appointment_time, status in (
+            ("due", due_time, "confirmed"),
+            ("later", later_time, "confirmed"),
+            ("pending", due_time, "pending"),
+        ):
+            cursor = conn.execute("""
+                INSERT INTO appointments
+                (patient_id, patient_name, doctor_name, appointment_date,
+                 appointment_time, status)
+                VALUES (?, 'Reminder Patient', 'Reminder Doctor', ?, ?, ?)
+            """, (
+                patient_id,
+                appointment_time.date().isoformat(),
+                appointment_time.strftime("%H:%M"),
+                status,
+            ))
+            appointment_ids[label] = cursor.lastrowid
+        conn.commit()
+        conn.close()
+
+        system.send_due_appointment_reminders(now)
+        system.send_due_appointment_reminders(now)
+
+        conn = system.get_db_connection()
+        events = conn.execute("""
+            SELECT appointment_id, message FROM appointment_events
+            ORDER BY id
+        """).fetchall()
+        sent_at = conn.execute(
+            "SELECT reminder_sent_at FROM appointments WHERE id = ?",
+            (appointment_ids["due"],),
+        ).fetchone()["reminder_sent_at"]
+        conn.close()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["appointment_id"], appointment_ids["due"])
+        self.assertIn("Reminder Doctor", events[0]["message"])
+        self.assertIsNotNone(sent_at)
+
 
 if __name__ == "__main__":
     unittest.main()
