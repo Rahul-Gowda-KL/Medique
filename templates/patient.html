@@ -14,7 +14,19 @@
                     <h1>👤 Patient Dashboard</h1>
                     <p class="subtitle">Manage your profile and appointments</p>
                 </div>
-                <button type="button" class="btn btn-danger" onclick="logout()">Logout</button>
+                <div class="dashboard-header-actions">
+                    <div class="notification-menu">
+                        <button type="button" class="btn btn-secondary" id="patientNotificationsToggle"
+                                aria-expanded="false" aria-controls="patientNotificationsPanel">
+                            Notifications <span class="notification-count" id="patientNotificationCount">0</span>
+                        </button>
+                        <div class="notification-panel" id="patientNotificationsPanel" hidden>
+                            <h2>Notifications</h2>
+                            <div id="patientNotificationList"><p class="text-muted">Loading notifications...</p></div>
+                        </div>
+                    </div>
+                    <button type="button" class="btn btn-danger" onclick="logout()">Logout</button>
+                </div>
             </header>
 
             <section class="dashboard-section">
@@ -68,8 +80,16 @@
 
             <section class="dashboard-section">
                 <h2>Request an Appointment</h2>
-                <p class="text-muted">Choose two or three preferred 30-minute slots. An administrator must approve one before it is confirmed.</p>
+                <p class="text-muted">Standard requests need two or three preferred 30-minute slots. Emergency requests are assigned the doctor's next available slot at least 30 minutes from now. An administrator must approve every request.</p>
                 <form id="appointmentRequestForm">
+                    <div class="form-group">
+                        <label for="requestType">Request priority</label>
+                        <select id="requestType" required>
+                            <option value="standard">Standard</option>
+                            <option value="emergency">Emergency — reviewed first by the administrator</option>
+                        </select>
+                        <small class="text-muted">For life-threatening emergencies, contact local emergency services immediately.</small>
+                    </div>
                     <div class="form-group">
                         <label for="doctorSelect">Select Doctor</label>
                         <select id="doctorSelect" required>
@@ -114,6 +134,9 @@
                             </div>
                         </div>
                     </div>
+                    <p id="emergencySlotNotice" class="text-muted" hidden>
+                        The system will choose one available doctor slot at least 30 minutes from now. No preferred times are needed.
+                    </p>
                     <div class="form-group">
                         <label for="appointmentReason">Reason for Visit (optional)</label>
                         <textarea id="appointmentReason" rows="3" maxlength="1000"></textarea>
@@ -124,10 +147,16 @@
 
             <section class="dashboard-section">
                 <h2>Appointment Tracking &amp; Notifications</h2>
-                <p class="text-muted">A reminder is added one hour before each confirmed appointment. Enable desktop notifications to see new updates while this dashboard is open.</p>
+                <p class="text-muted">A reminder is added one hour before each confirmed appointment. Appointment decisions, bill updates, and emergency rescheduling appear in your notification menu. Enable desktop notifications to receive appointment updates while this dashboard is open.</p>
                 <button type="button" class="btn btn-secondary" id="enableNotifications">Enable desktop notifications</button>
                 <div id="patientAppointments">
                     <p class="text-muted">Loading your appointments...</p>
+                </div>
+            </section>
+            <section class="dashboard-section">
+                <h2>Billing &amp; Payment History</h2>
+                <div id="patientBills" class="table-responsive">
+                    <p class="text-muted">Loading bills...</p>
                 </div>
             </section>
             <footer class="dashboard-footer"><a href="/" class="link">← Home</a></footer>

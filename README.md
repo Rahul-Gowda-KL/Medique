@@ -15,7 +15,7 @@ Open PowerShell in the `Medique` project directory:
 
 ```powershell
 python -m pip install -r requirements.txt
-$env:SECRET_KEY = (python -c "import secrets; print(secrets.token_hex(32))")
+ 
 python app.py
 ```
 
@@ -47,10 +47,14 @@ doctor, or appointment records.
 After the first web request, a background scheduler checks confirmed
 appointments once per minute and records a single reminder notification when
 an appointment is within one hour. Reminder events are stored with appointment
-history and appear on the patient's dashboard. Patients can enable browser
-desktop notifications from that page; the dashboard must remain open for
-desktop alerts to appear. No email, SMS, or third-party push service is
-configured.
+history and appear in the patient's notification menu. The same menu includes
+appointment acceptance or rejection, billing updates, and emergency
+rescheduling notifications. Administrators receive inbox notifications for
+patient-submitted emergency requests, which remain prioritized in the
+appointment queue. Both dashboards can mark notifications as read. Patients
+can also enable browser desktop notifications from the dashboard; it must
+remain open for desktop alerts to appear. No email, SMS, or third-party push
+service is configured.
 
 The separate `database.db` file is not used by the Flask application.
 
@@ -64,4 +68,5 @@ python -m unittest discover -s tests -v
 
 The tests use a temporary SQLite database and cover authentication, role
 restrictions, appointment approval, scheduling constraints, legacy database
-migration, and concurrent slot approval.
+migration, concurrent slot approval, and persistent reminder and notification
+delivery.

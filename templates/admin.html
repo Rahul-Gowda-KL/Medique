@@ -14,11 +14,29 @@
                     <h1>🛡️ Administrator Dashboard</h1>
                     <p class="subtitle">Manage doctors, availability, requests, and patients</p>
                 </div>
-                <button type="button" class="btn btn-danger" onclick="logout()">Logout</button>
+                <div class="dashboard-header-actions">
+                    <div class="notification-menu">
+                        <button type="button" class="btn btn-secondary" id="adminNotificationsToggle"
+                                aria-expanded="false" aria-controls="adminNotificationsPanel">
+                            Notifications <span class="notification-count" id="adminNotificationCount">0</span>
+                        </button>
+                        <div class="notification-panel" id="adminNotificationsPanel" hidden>
+                            <h2>Notifications</h2>
+                            <div id="adminNotificationList"><p class="text-muted">Loading notifications...</p></div>
+                        </div>
+                    </div>
+                    <button type="button" class="btn btn-danger" onclick="logout()">Logout</button>
+                </div>
             </header>
+            <nav class="admin-quick-links" aria-label="Administrator sections">
+                <a href="#availability-blocks">Block doctor availability</a>
+                <a href="#emergency-management">Emergency management</a>
+                <a href="#billing-management">Billing</a>
+            </nav>
 
             <div class="admin-stats">
                 <div class="stat-card"><h3>Patients</h3><p class="stat-number" id="totalPatients">0</p></div>
+                <div class="stat-card stat-card-emergency"><h3>Emergency Requests</h3><p class="stat-number" id="emergencyAppointments">0</p></div>
                 <div class="stat-card"><h3>Pending Requests</h3><p class="stat-number" id="pendingAppointments">0</p></div>
                 <div class="stat-card"><h3>Confirmed</h3><p class="stat-number" id="confirmedAppointments">0</p></div>
                 <div class="stat-card"><h3>Rejected</h3><p class="stat-number" id="rejectedAppointments">0</p></div>
@@ -84,7 +102,7 @@
                 </div>
             </section>
 
-            <section class="dashboard-section">
+            <section class="dashboard-section" id="availability-blocks">
                 <h2>Block Doctor Availability</h2>
                 <form id="blockoutForm">
                     <div class="form-row">
@@ -112,10 +130,64 @@
                 <p class="text-muted">Only approving one of the patient's preferred slots confirms and reserves that slot. Rejected and unselected preferences do not reserve time.</p>
                 <div class="table-responsive">
                     <table class="admin-table">
-                        <thead><tr><th>Patient</th><th>Doctor</th><th>Preferred Slots</th><th>Confirmed Slot</th><th>Status / Actions</th></tr></thead>
+                        <thead><tr><th>Patient</th><th>Doctor</th><th>Requested Time(s)</th><th>Confirmed Slot</th><th>Status / Actions</th></tr></thead>
                         <tbody id="appointmentTableBody"><tr><td colspan="5" class="text-center">Loading requests...</td></tr></tbody>
                     </table>
                 </div>
+            </section>
+
+            <section class="dashboard-section" id="emergency-management">
+                <h2>Emergency Case Management</h2>
+                <form id="emergencyForm">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="emergencyDoctor">Assigned Doctor</label>
+                            <select id="emergencyDoctor" required><option value="">Select a doctor</option></select>
+                        </div>
+                        <div class="form-group">
+                            <label for="emergencyDate">Start Date</label>
+                            <input id="emergencyDate" type="date" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="emergencyTime">Start Time</label>
+                            <input id="emergencyTime" type="time" required>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="emergencyDescription">Emergency Description</label>
+                        <textarea id="emergencyDescription" rows="3" maxlength="2000" required></textarea>
+                    </div>
+                    <button class="btn btn-danger" type="submit">Register Emergency</button>
+                </form>
+                <div id="emergencyList" class="table-responsive"></div>
+            </section>
+
+            <section class="dashboard-section" id="billing-management">
+                <h2>Billing &amp; Payment Management</h2>
+                <form id="billingForm">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="billPatient">Patient</label>
+                            <select id="billPatient" required><option value="">Select a patient</option></select>
+                        </div>
+                        <div class="form-group">
+                            <label for="billAppointment">Completed Appointment</label>
+                            <select id="billAppointment" required><option value="">Select patient first</option></select>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="consultationFee">Consultation Fee</label>
+                            <input id="consultationFee" type="number" min="0" step="0.01" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="additionalCharges">Additional Charges</label>
+                            <input id="additionalCharges" type="number" min="0" step="0.01" value="0" required>
+                        </div>
+                    </div>
+                    <button class="btn btn-primary" type="submit">Generate Bill</button>
+                </form>
+                <div id="billingList" class="table-responsive"></div>
             </section>
 
             <section class="dashboard-section">

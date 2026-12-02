@@ -10,7 +10,7 @@ import time as time_module
 from datetime import date, datetime, time, timedelta
 from functools import wraps
 
-from flask import Flask, abort, jsonify, redirect, render_template, request, send_from_directory, session
+from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_from_directory, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -60,6 +60,7 @@ def _migrate_legacy_appointments(cursor):
         ("appointment_date", "TEXT"),
         ("appointment_time", "TEXT"),
         ("reason", "TEXT"),
+        ("request_type", "TEXT NOT NULL DEFAULT 'standard'"),
         ("status", "TEXT"),
         ("created_at", "TIMESTAMP"),
     )
@@ -107,6 +108,8 @@ def init_db():
             appointment_date TEXT,
             appointment_time TEXT,
             reason TEXT,
+            request_type TEXT NOT NULL DEFAULT 'standard'
+                CHECK (request_type IN ('standard', 'emergency')),
             status TEXT DEFAULT 'pending',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (patient_id) REFERENCES users (id)
@@ -133,6 +136,7 @@ def init_db():
 
     for column, definition in (
         ("doctor_id", "INTEGER REFERENCES doctors(id)"),
+        ("request_type", "TEXT NOT NULL DEFAULT 'standard'"),
         ("updated_at", "TIMESTAMP"),
         ("reminder_sent_at", "TIMESTAMP"),
     ):
@@ -182,6 +186,81 @@ def init_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS emergency_cases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            description TEXT NOT NULL,
+            doctor_id INTEGER NOT NULL REFERENCES doctors(id),
+            start_date TEXT NOT NULL,
+            start_time TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'accepted', 'rejected')),
+            rescheduling_status TEXT NOT NULL DEFAULT 'not_started',
+            issue_message TEXT,
+            processed_at TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (id)
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS appointment_reschedules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            emergency_id INTEGER NOT NULL REFERENCES emergency_cases(id) ON DELETE CASCADE,
+            appointment_id INTEGER NOT NULL REFERENCES appointments(id) ON DELETE CASCADE,
+            original_date TEXT NOT NULL,
+            original_time TEXT NOT NULL,
+            revised_date TEXT NOT NULL,
+            revised_time TEXT NOT NULL,
+            notification_status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (notification_status IN ('pending', 'generated', 'failed')),
+            conflict_message TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (emergency_id, appointment_id)
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS patient_notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            patient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            appointment_id INTEGER REFERENCES appointments(id) ON DELETE CASCADE,
+            emergency_id INTEGER REFERENCES emergency_cases(id) ON DELETE CASCADE,
+            bill_id INTEGER REFERENCES billing_records(id),
+            notification_type TEXT NOT NULL DEFAULT 'general'
+                CHECK (notification_type IN (
+                    'general', 'appointment_reminder', 'appointment_status',
+                    'emergency_reschedule', 'billing'
+                )),
+            message TEXT NOT NULL,
+            read_at TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS admin_notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            appointment_id INTEGER REFERENCES appointments(id) ON DELETE CASCADE,
+            emergency_id INTEGER REFERENCES emergency_cases(id) ON DELETE CASCADE,
+            notification_type TEXT NOT NULL DEFAULT 'general'
+                CHECK (notification_type IN ('general', 'emergency_appointment', 'emergency_case')),
+            message TEXT NOT NULL,
+            read_at TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS billing_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            patient_id INTEGER NOT NULL REFERENCES users(id),
+            appointment_id INTEGER NOT NULL UNIQUE REFERENCES appointments(id),
+            consultation_cents INTEGER NOT NULL CHECK (consultation_cents >= 0),
+            additional_cents INTEGER NOT NULL DEFAULT 0 CHECK (additional_cents >= 0),
+            total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
+            payment_status TEXT NOT NULL DEFAULT 'Pending'
+                CHECK (payment_status IN ('Pending', 'Paid')),
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
 
     # Link existing appointments to existing doctors without changing their identifiers or details.
     cursor.execute("""
@@ -225,6 +304,18 @@ def init_db():
         WHERE status IN ('confirmed', 'completed') AND doctor_id IS NOT NULL
           AND appointment_date IS NOT NULL AND appointment_time IS NOT NULL
     """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_emergency_doctor ON emergency_cases(doctor_id, status)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_reschedule_emergency ON appointment_reschedules(emergency_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_notifications_patient ON patient_notifications(patient_id, created_at DESC)")
+    _add_column(cursor, "patient_notifications", "bill_id", "INTEGER REFERENCES billing_records(id)")
+    _add_column(
+        cursor,
+        "patient_notifications",
+        "notification_type",
+        "TEXT NOT NULL DEFAULT 'general'",
+    )
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_notifications_admin ON admin_notifications(created_at DESC, read_at)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_billing_patient ON billing_records(patient_id, created_at DESC)")
     conn.commit()
     conn.close()
 
@@ -337,8 +428,8 @@ def _slot_problem(conn, doctor, slot_date, slot_time, ignore_appointment_id=None
         return "Choose a time that aligns with the doctor's appointment intervals"
 
     conn.row_factory = sqlite3.Row
-    slot_end = (datetime.combine(parsed_date, parsed_time) +
-                timedelta(minutes=SLOT_INTERVAL_MINUTES)).time()
+    candidate_start = datetime.combine(parsed_date, parsed_time)
+    candidate_end = candidate_start + timedelta(minutes=SLOT_INTERVAL_MINUTES)
     confirmed = conn.execute("""
         SELECT id, appointment_time FROM appointments
         WHERE doctor_id = ? AND appointment_date = ? AND status IN ('confirmed', 'completed')
@@ -347,8 +438,11 @@ def _slot_problem(conn, doctor, slot_date, slot_time, ignore_appointment_id=None
         if appointment["id"] == ignore_appointment_id:
             continue
         occupied_time = _parse_time(appointment["appointment_time"])
-        if occupied_time == parsed_time:
-            return "That appointment time has already been confirmed"
+        if occupied_time:
+            occupied_start = datetime.combine(parsed_date, occupied_time)
+            occupied_end = occupied_start + timedelta(minutes=SLOT_INTERVAL_MINUTES)
+            if candidate_start < occupied_end and candidate_end > occupied_start:
+                return "That appointment time overlaps an existing appointment"
     blockouts = conn.execute("""
         SELECT start_time, end_time FROM doctor_blockouts
         WHERE doctor_id = ? AND blocked_date = ?
@@ -358,8 +452,36 @@ def _slot_problem(conn, doctor, slot_date, slot_time, ignore_appointment_id=None
             return "The doctor is unavailable during the selected time"
         blocked_start = _parse_time(blockout["start_time"])
         blocked_end = _parse_time(blockout["end_time"])
-        if blocked_start and blocked_end and blocked_start < slot_end and blocked_end > parsed_time:
-            return "The doctor is unavailable during the selected time"
+        if blocked_start and blocked_end:
+            blocked_start_dt = datetime.combine(parsed_date, blocked_start)
+            blocked_end_dt = datetime.combine(parsed_date, blocked_end)
+            if candidate_start < blocked_end_dt and candidate_end > blocked_start_dt:
+                return "The doctor is unavailable during the selected time"
+    return None
+
+
+def _next_emergency_slot(conn, doctor, now=None):
+    """Find the doctor's first open slot at least 30 minutes from the request time."""
+    now = now or datetime.now()
+    earliest_start = now + timedelta(minutes=30)
+    start_time = _parse_time(doctor["start_time"])
+    end_time = _parse_time(doctor["end_time"])
+    if not start_time or not end_time or not doctor["is_available"]:
+        return None
+
+    for day_offset in range(8):
+        slot_date = (earliest_start.date() + timedelta(days=day_offset)).isoformat()
+        parsed_date = _parse_iso_date(slot_date)
+        if not _doctor_is_available(doctor, parsed_date):
+            continue
+        current = datetime.combine(parsed_date, start_time)
+        finish = datetime.combine(parsed_date, end_time)
+        while current + timedelta(minutes=SLOT_INTERVAL_MINUTES) <= finish:
+            if current >= earliest_start:
+                slot_time = current.strftime("%H:%M")
+                if not _slot_problem(conn, doctor, slot_date, slot_time):
+                    return slot_date, slot_time
+            current += timedelta(minutes=SLOT_INTERVAL_MINUTES)
     return None
 
 
@@ -372,6 +494,36 @@ def _add_event(conn, appointment_id, message):
         "UPDATE appointments SET updated_at = CURRENT_TIMESTAMP WHERE id = ?",
         (appointment_id,),
     )
+
+
+def _add_patient_notification(
+    conn,
+    patient_id,
+    message,
+    notification_type="general",
+    appointment_id=None,
+    emergency_id=None,
+    bill_id=None,
+):
+    conn.execute("""
+        INSERT INTO patient_notifications
+        (patient_id, appointment_id, emergency_id, bill_id, notification_type, message)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (patient_id, appointment_id, emergency_id, bill_id, notification_type, message))
+
+
+def _add_admin_notification(
+    conn,
+    message,
+    notification_type="general",
+    appointment_id=None,
+    emergency_id=None,
+):
+    conn.execute("""
+        INSERT INTO admin_notifications
+        (appointment_id, emergency_id, notification_type, message)
+        VALUES (?, ?, ?, ?)
+    """, (appointment_id, emergency_id, notification_type, message))
 
 
 def _appointment_details(conn, rows):
@@ -411,7 +563,7 @@ def send_due_appointment_reminders(now=None):
     try:
         conn.execute("BEGIN IMMEDIATE")
         due_appointments = conn.execute("""
-            SELECT id, doctor_name, appointment_date, appointment_time
+            SELECT id, patient_id, doctor_name, appointment_date, appointment_time
             FROM appointments
             WHERE status = 'confirmed'
               AND reminder_sent_at IS NULL
@@ -426,15 +578,23 @@ def send_due_appointment_reminders(now=None):
                 WHERE id = ? AND reminder_sent_at IS NULL AND status = 'confirmed'
             """, (appointment["id"],))
             if cursor.rowcount:
-                _add_event(
-                    conn,
-                    appointment["id"],
-                    "Reminder: your appointment with {} is scheduled for {} at {}.".format(
-                        appointment["doctor_name"] or "your doctor",
-                        appointment["appointment_date"],
-                        appointment["appointment_time"],
-                    ),
+                message = (
+                    "Reminder: your appointment with {} is scheduled for {} at {} "
+                    "and starts within one hour."
+                ).format(
+                    appointment["doctor_name"] or "your doctor",
+                    appointment["appointment_date"],
+                    appointment["appointment_time"],
                 )
+                _add_event(conn, appointment["id"], message)
+                if appointment["patient_id"] is not None:
+                    _add_patient_notification(
+                        conn,
+                        appointment["patient_id"],
+                        message,
+                        "appointment_reminder",
+                        appointment_id=appointment["id"],
+                    )
         conn.commit()
     except sqlite3.Error:
         conn.rollback()
@@ -453,7 +613,7 @@ def _run_reminder_scheduler():
         try:
             send_due_appointment_reminders()
         except sqlite3.Error:
-            pass
+            logger.exception("Appointment reminder scheduler iteration failed")
         time_module.sleep(REMINDER_CHECK_INTERVAL_SECONDS)
 
 
@@ -839,10 +999,18 @@ def request_appointment():
     data = _json_body()
     doctor_id = data.get("doctor_id")
     preferences = data.get("slots")
-    if not isinstance(doctor_id, int) or not isinstance(preferences, list) or len(preferences) not in (2, 3):
-        return _error("Select a doctor and submit two or three preferred slots")
+    request_type = data.get("request_type", "standard")
+    if not isinstance(doctor_id, int):
+        return _error("Select a doctor")
+    if request_type not in ("standard", "emergency"):
+        return _error("Select a valid appointment request priority")
+    if request_type == "standard" and (
+        not isinstance(preferences, list) or len(preferences) not in (2, 3)
+    ):
+        return _error("Submit two or three preferred slots")
     normalized_slots = []
-    for slot in preferences:
+    slots_to_validate = preferences if request_type == "standard" else []
+    for slot in slots_to_validate:
         if not isinstance(slot, dict):
             return _error("Each preferred slot must include a date and time")
         slot_date, slot_time = slot.get("date"), slot.get("time")
@@ -867,6 +1035,16 @@ def request_appointment():
         if not doctor or not doctor["is_active"] or not doctor["is_available"]:
             conn.rollback()
             return _error("The selected doctor is currently unavailable", 409)
+        if request_type == "emergency":
+            emergency_slot = _next_emergency_slot(conn, doctor)
+            if not emergency_slot:
+                conn.rollback()
+                return _error(
+                    "No available appointment slot was found within the next week. "
+                    "Choose another doctor or submit a standard request.",
+                    409,
+                )
+            normalized_slots = [emergency_slot]
         for slot_date, slot_time in normalized_slots:
             problem = _slot_problem(conn, doctor, slot_date, slot_time)
             if problem:
@@ -875,11 +1053,11 @@ def request_appointment():
         cursor = conn.execute("""
             INSERT INTO appointments
             (patient_id, patient_name, patient_age, patient_gender, doctor_id, doctor_name,
-             appointment_date, appointment_time, reason, status)
-            VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, 'pending')
+             appointment_date, appointment_time, reason, request_type, status)
+            VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 'pending')
         """, (
             user["id"], user["name"], user["age"], user["gender"], doctor["id"],
-            doctor["name"], str(data.get("reason", "")).strip(),
+            doctor["name"], str(data.get("reason", "")).strip(), request_type,
         ))
         appointment_id = cursor.lastrowid
         for order, (slot_date, slot_time) in enumerate(normalized_slots, start=1):
@@ -888,9 +1066,33 @@ def request_appointment():
                 (appointment_id, preference_order, slot_date, slot_time)
                 VALUES (?, ?, ?, ?)
             """, (appointment_id, order, slot_date, slot_time))
-        _add_event(conn, appointment_id, "Appointment request submitted and is pending administrator approval")
+        event_message = "Appointment request submitted and is pending administrator approval"
+        if request_type == "emergency":
+            event_message = (
+                "Emergency appointment request submitted for {} at {}; "
+                "pending administrator approval".format(normalized_slots[0][0], normalized_slots[0][1])
+            )
+            _add_admin_notification(
+                conn,
+                "Emergency appointment request from {} for {} at {} needs review.".format(
+                    user["name"], normalized_slots[0][0], normalized_slots[0][1]
+                ),
+                "emergency_appointment",
+                appointment_id=appointment_id,
+            )
+        _add_event(conn, appointment_id, event_message)
         conn.commit()
-        return jsonify({"success": True, "message": "Appointment request submitted", "appointment_id": appointment_id}), 201
+        response = {
+            "success": True,
+            "message": "Appointment request submitted",
+            "appointment_id": appointment_id,
+        }
+        if request_type == "emergency":
+            response["emergency_slot"] = {
+                "date": normalized_slots[0][0],
+                "time": normalized_slots[0][1],
+            }
+        return jsonify(response), 201
     except sqlite3.IntegrityError:
         conn.rollback()
         return _error("A selected slot or request conflicts with current database records", 409)
@@ -924,7 +1126,13 @@ def all_appointments():
         FROM appointments a
         LEFT JOIN doctors d ON d.id = a.doctor_id
         LEFT JOIN users u ON u.id = a.patient_id
-        ORDER BY CASE a.status WHEN 'pending' THEN 0 ELSE 1 END, a.created_at DESC, a.id DESC
+        ORDER BY
+            CASE
+                WHEN a.status = 'pending' AND a.request_type = 'emergency' THEN 0
+                WHEN a.status = 'pending' THEN 1
+                ELSE 2
+            END,
+            a.created_at DESC, a.id DESC
     """).fetchall()
     appointments = _appointment_details(conn, rows)
     conn.close()
@@ -974,6 +1182,19 @@ def approve_appointment(appointment_id):
             conn, appointment_id,
             "Appointment confirmed for {} at {}".format(selected_date, selected_time),
         )
+        if appointment["patient_id"] is not None:
+            notification_message = (
+                "Your emergency appointment request has been accepted for {} at {}."
+                if appointment["request_type"] == "emergency"
+                else "Your appointment request has been accepted for {} at {}."
+            ).format(selected_date, selected_time)
+            _add_patient_notification(
+                conn,
+                appointment["patient_id"],
+                notification_message,
+                "appointment_status",
+                appointment_id=appointment_id,
+            )
         conn.commit()
         return jsonify({"success": True, "message": "Appointment approved"})
     except sqlite3.IntegrityError:
@@ -989,17 +1210,38 @@ def reject_appointment(appointment_id):
     data = _json_body()
     reason = str(data.get("reason", "")).strip()
     conn = get_db_connection()
-    cursor = conn.execute("""
-        UPDATE appointments SET status = 'rejected'
-        WHERE id = ? AND status = 'pending'
-    """, (appointment_id,))
-    if cursor.rowcount:
-        _add_event(conn, appointment_id, "Appointment request rejected" + (": " + reason if reason else ""))
-    conn.commit()
-    conn.close()
-    if not cursor.rowcount:
-        return _error("Only pending requests can be rejected", 409)
-    return jsonify({"success": True, "message": "Appointment request rejected"})
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        appointment = conn.execute("""
+            SELECT patient_id, request_type FROM appointments
+            WHERE id = ? AND status = 'pending'
+        """, (appointment_id,)).fetchone()
+        if not appointment:
+            conn.rollback()
+            return _error("Only pending requests can be rejected", 409)
+        conn.execute(
+            "UPDATE appointments SET status = 'rejected' WHERE id = ? AND status = 'pending'",
+            (appointment_id,),
+        )
+        rejection_reason = ": " + reason if reason else ""
+        _add_event(conn, appointment_id, "Appointment request rejected" + rejection_reason)
+        if appointment["patient_id"] is not None:
+            subject = (
+                "Your emergency appointment request was rejected."
+                if appointment["request_type"] == "emergency"
+                else "Your appointment request was rejected."
+            )
+            _add_patient_notification(
+                conn,
+                appointment["patient_id"],
+                subject + ((" Reason: " + reason) if reason else ""),
+                "appointment_status",
+                appointment_id=appointment_id,
+            )
+        conn.commit()
+        return jsonify({"success": True, "message": "Appointment request rejected"})
+    finally:
+        conn.close()
 
 
 @app.route("/api/appointments/<int:appointment_id>/alternatives", methods=["POST"])
@@ -1150,6 +1392,588 @@ def patient_appointment_history(patient_id):
     appointments = _appointment_details(conn, rows)
     conn.close()
     return jsonify({"success": True, "appointments": appointments})
+
+
+def _money_cents(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        amount = float(value)
+    except (TypeError, ValueError):
+        return None
+    if amount < 0 or amount > 999999.99:
+        return None
+    cents = round(amount * 100)
+    if abs(amount - cents / 100) > 0.0001:
+        return None
+    return cents
+
+
+def _appointment_interval(date_text, time_text):
+    parsed_date = _parse_iso_date(date_text)
+    parsed_time = _parse_time(time_text)
+    if not parsed_date or not parsed_time:
+        return None
+    start = datetime.combine(parsed_date, parsed_time)
+    return start, start + timedelta(minutes=SLOT_INTERVAL_MINUTES)
+
+
+def _emergency_conflict(conn, doctor, revised_date, revised_time, ignore_id, proposed_by_id, affected_ids):
+    revised_start, revised_end = _appointment_interval(revised_date, revised_time)
+    if revised_start is None:
+        return "The revised time is invalid"
+    if revised_start < datetime.now():
+        return "The revised time would be in the past"
+    if not _doctor_is_available(doctor, revised_start.date()):
+        return "The revised time is outside the doctor's availability"
+    start = _parse_time(doctor["start_time"])
+    end = _parse_time(doctor["end_time"])
+    if not start or not end:
+        return "The doctor's working hours are not configured"
+    candidate_minutes = revised_start.hour * 60 + revised_start.minute
+    if (
+        candidate_minutes < start.hour * 60 + start.minute
+        or candidate_minutes + SLOT_INTERVAL_MINUTES > end.hour * 60 + end.minute
+    ):
+        return "The revised time is outside the doctor's working hours"
+    for blockout in conn.execute(
+        "SELECT start_time, end_time FROM doctor_blockouts WHERE doctor_id = ? AND blocked_date = ?",
+        (doctor["id"], revised_date),
+    ).fetchall():
+        if blockout["start_time"] is None:
+            return "The revised time falls on a blocked full-day period"
+        blocked_start = _parse_time(blockout["start_time"])
+        blocked_end = _parse_time(blockout["end_time"])
+        if blocked_start and blocked_end:
+            block_start = datetime.combine(revised_start.date(), blocked_start)
+            block_end = datetime.combine(revised_start.date(), blocked_end)
+            if revised_start < block_end and revised_end > block_start:
+                return "The revised time conflicts with a doctor blockout"
+
+    occupied = []
+    for appointment_id, proposed_date, proposed_time in proposed_by_id:
+        if appointment_id != ignore_id:
+            interval = _appointment_interval(proposed_date, proposed_time)
+            if interval:
+                occupied.append(interval)
+    for row in conn.execute("""
+        SELECT id, appointment_date, appointment_time
+        FROM appointments
+        WHERE doctor_id = ? AND status IN ('confirmed', 'completed')
+    """, (doctor["id"],)).fetchall():
+        if row["id"] == ignore_id or row["id"] in affected_ids:
+            continue
+        interval = _appointment_interval(row["appointment_date"], row["appointment_time"])
+        if interval:
+            occupied.append(interval)
+    for occupied_start, occupied_end in occupied:
+        if revised_start < occupied_end and revised_end > occupied_start:
+            return "The revised time overlaps another confirmed appointment"
+    return None
+
+
+@app.route("/api/emergency-cases", methods=["GET", "POST"])
+@role_required("admin")
+def emergency_cases():
+    conn = get_db_connection()
+    if request.method == "GET":
+        rows = conn.execute("""
+            SELECT e.*, d.name AS doctor_name
+            FROM emergency_cases e
+            JOIN doctors d ON d.id = e.doctor_id
+            ORDER BY e.created_at DESC, e.id DESC
+        """).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["appointments"] = [dict(reschedule) for reschedule in conn.execute("""
+                SELECT r.*, a.patient_name, a.status AS appointment_status
+                FROM appointment_reschedules r
+                JOIN appointments a ON a.id = r.appointment_id
+                WHERE r.emergency_id = ? ORDER BY r.original_date, r.original_time
+            """, (row["id"],))]
+            item["affected_count"] = len(item["appointments"])
+            result.append(item)
+        conn.close()
+        return jsonify({"success": True, "emergencies": result})
+
+    data = _json_body()
+    description = str(data.get("description", "")).strip()
+    doctor_id = data.get("doctor_id")
+    start_date = data.get("start_date")
+    start_time = data.get("start_time")
+    parsed_date = _parse_iso_date(start_date)
+    parsed_time = _parse_time(start_time)
+    if not description or not isinstance(doctor_id, int) or not parsed_date or not parsed_time:
+        conn.close()
+        return _error("Description, doctor, and a valid emergency start date/time are required")
+    if len(description) > 2000:
+        conn.close()
+        return _error("Emergency description is too long")
+    doctor = conn.execute(
+        "SELECT id FROM doctors WHERE id = ? AND is_active = 1", (doctor_id,)
+    ).fetchone()
+    if not doctor:
+        conn.close()
+        return _error("Doctor not found", 404)
+    cursor = conn.execute("""
+        INSERT INTO emergency_cases
+        (description, doctor_id, start_date, start_time, status)
+        VALUES (?, ?, ?, ?, 'pending')
+    """, (description, doctor_id, parsed_date.isoformat(), parsed_time.strftime("%H:%M")))
+    conn.commit()
+    emergency_id = cursor.lastrowid
+    conn.close()
+    return jsonify({"success": True, "message": "Emergency case registered", "emergency_id": emergency_id}), 201
+
+
+@app.route("/api/emergency-cases/<int:emergency_id>/reject", methods=["POST"])
+@role_required("admin")
+def reject_emergency(emergency_id):
+    conn = get_db_connection()
+    cursor = conn.execute("""
+        UPDATE emergency_cases SET status = 'rejected', processed_at = CURRENT_TIMESTAMP,
+               rescheduling_status = 'not_applied', issue_message = NULL
+        WHERE id = ? AND status = 'pending'
+    """, (emergency_id,))
+    conn.commit()
+    conn.close()
+    if not cursor.rowcount:
+        return _error("Only pending emergency cases can be rejected", 409)
+    return jsonify({"success": True, "message": "Emergency case rejected"})
+
+
+@app.route("/api/emergency-cases/<int:emergency_id>/accept", methods=["POST"])
+@role_required("admin")
+def accept_emergency(emergency_id):
+    conn = get_db_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        emergency = conn.execute(
+            "SELECT * FROM emergency_cases WHERE id = ?", (emergency_id,)
+        ).fetchone()
+        if not emergency:
+            conn.rollback()
+            return _error("Emergency case not found", 404)
+        if emergency["status"] != "pending":
+            conn.rollback()
+            return _error("This emergency has already been processed", 409)
+        doctor = conn.execute(
+            "SELECT * FROM doctors WHERE id = ?", (emergency["doctor_id"],)
+        ).fetchone()
+        emergency_start = datetime.combine(
+            _parse_iso_date(emergency["start_date"]),
+            _parse_time(emergency["start_time"]),
+        )
+        affected = conn.execute("""
+            SELECT id, patient_id, patient_name, doctor_name,
+                   appointment_date, appointment_time
+            FROM appointments
+            WHERE doctor_id = ? AND status = 'confirmed'
+              AND appointment_date IS NOT NULL AND appointment_time IS NOT NULL
+            ORDER BY appointment_date DESC, appointment_time DESC, id DESC
+        """, (emergency["doctor_id"],)).fetchall()
+        affected = [
+            row for row in affected
+            if datetime.combine(_parse_iso_date(row["appointment_date"]),
+                                _parse_time(row["appointment_time"])) >= emergency_start
+        ]
+
+        proposed_by_id = []
+        conflicts = []
+        affected_ids = {row["id"] for row in affected}
+        for appointment in affected:
+            original_dt = datetime.combine(
+                _parse_iso_date(appointment["appointment_date"]),
+                _parse_time(appointment["appointment_time"]),
+            )
+            revised_dt = original_dt + timedelta(minutes=30)
+            revised_date = revised_dt.date().isoformat()
+            revised_time = revised_dt.strftime("%H:%M")
+            conflict = _emergency_conflict(
+                conn, doctor, revised_date, revised_time,
+                appointment["id"], proposed_by_id, affected_ids,
+            )
+            if conflict:
+                conflicts.append("Appointment {}: {}".format(appointment["id"], conflict))
+                conn.execute("""
+                    INSERT INTO appointment_reschedules
+                    (emergency_id, appointment_id, original_date, original_time,
+                     revised_date, revised_time, notification_status, conflict_message)
+                    VALUES (?, ?, ?, ?, ?, ?, 'failed', ?)
+                """, (
+                    emergency_id, appointment["id"], appointment["appointment_date"],
+                    appointment["appointment_time"], revised_date, revised_time, conflict,
+                ))
+                continue
+            proposed_by_id.append((appointment["id"], revised_date, revised_time))
+
+        for appointment in affected:
+            proposed = next(
+                (item for item in proposed_by_id if item[0] == appointment["id"]),
+                None,
+            )
+            if not proposed:
+                continue
+            revised_date, revised_time = proposed[1], proposed[2]
+            conn.execute("""
+                INSERT INTO appointment_reschedules
+                (emergency_id, appointment_id, original_date, original_time,
+                 revised_date, revised_time, notification_status)
+                VALUES (?, ?, ?, ?, ?, ?, 'pending')
+            """, (
+                emergency_id, appointment["id"], appointment["appointment_date"],
+                appointment["appointment_time"], revised_date, revised_time,
+            ))
+            conn.execute("""
+                UPDATE appointments
+                SET appointment_date = ?, appointment_time = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND status = 'confirmed'
+            """, (revised_date, revised_time, appointment["id"]))
+            notification = (
+                "Dear Patient, due to an unexpected emergency case, your appointment "
+                "has been delayed by 30 minutes. Your revised appointment time is "
+                "{} {}. We apologize for the inconvenience.".format(revised_date, revised_time)
+            )
+            if appointment["patient_id"] is not None:
+                _add_patient_notification(
+                    conn,
+                    appointment["patient_id"],
+                    notification,
+                    "emergency_reschedule",
+                    appointment_id=appointment["id"],
+                    emergency_id=emergency_id,
+                )
+            _add_event(conn, appointment["id"], notification)
+            conn.execute("""
+                UPDATE appointment_reschedules
+                SET notification_status = 'generated'
+                WHERE emergency_id = ? AND appointment_id = ?
+            """, (emergency_id, appointment["id"]))
+
+        conn.execute("""
+            UPDATE emergency_cases
+            SET status = 'accepted',
+                rescheduling_status = ?,
+                issue_message = ?,
+                processed_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND status = 'pending'
+        """, (
+            "completed" if not conflicts else ("partial" if len(conflicts) < len(affected) else "blocked"),
+            "; ".join(conflicts) if conflicts else None,
+            emergency_id,
+        ))
+        conn.commit()
+        return jsonify({
+            "success": True,
+            "message": "Emergency accepted and rescheduling processed",
+            "affected_count": len(affected),
+            "conflicts": conflicts,
+        })
+    except sqlite3.IntegrityError as exc:
+        conn.rollback()
+        return _error("Rescheduling could not be completed safely because of a scheduling conflict", 409)
+    finally:
+        conn.close()
+
+
+@app.route("/api/notifications/mine")
+@role_required("patient")
+def patient_notifications():
+    conn = get_db_connection()
+    rows = conn.execute("""
+        SELECT id, appointment_id, emergency_id, bill_id, notification_type,
+               message, read_at, created_at
+        FROM patient_notifications
+        WHERE patient_id = ? ORDER BY created_at DESC, id DESC
+    """, (session["user_id"],)).fetchall()
+    conn.close()
+    return jsonify({"success": True, "notifications": [dict(row) for row in rows]})
+
+
+@app.route("/api/notifications/mine/<int:notification_id>/read", methods=["POST"])
+@role_required("patient")
+def mark_patient_notification_read(notification_id):
+    conn = get_db_connection()
+    cursor = conn.execute("""
+        UPDATE patient_notifications
+        SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP)
+        WHERE id = ? AND patient_id = ?
+    """, (notification_id, session["user_id"]))
+    conn.commit()
+    conn.close()
+    if not cursor.rowcount:
+        return _error("Notification not found", 404)
+    return jsonify({"success": True, "message": "Notification marked as read"})
+
+
+@app.route("/api/notifications/admin")
+@role_required("admin")
+def admin_notifications():
+    conn = get_db_connection()
+    rows = conn.execute("""
+        SELECT id, appointment_id, emergency_id, notification_type,
+               message, read_at, created_at
+        FROM admin_notifications
+        ORDER BY created_at DESC, id DESC
+    """).fetchall()
+    conn.close()
+    return jsonify({"success": True, "notifications": [dict(row) for row in rows]})
+
+
+@app.route("/api/notifications/admin/<int:notification_id>/read", methods=["POST"])
+@role_required("admin")
+def mark_admin_notification_read(notification_id):
+    conn = get_db_connection()
+    cursor = conn.execute("""
+        UPDATE admin_notifications
+        SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP)
+        WHERE id = ?
+    """, (notification_id,))
+    conn.commit()
+    conn.close()
+    if not cursor.rowcount:
+        return _error("Notification not found", 404)
+    return jsonify({"success": True, "message": "Notification marked as read"})
+
+
+def _billing_row(conn, row):
+    if not row:
+        return None
+    item = dict(row)
+    item["consultation_fee"] = item["consultation_cents"] / 100
+    item["additional_charges"] = item["additional_cents"] / 100
+    item["total_amount"] = item["total_cents"] / 100
+    return item
+
+
+@app.route("/api/bills", methods=["GET", "POST"])
+@role_required("patient", "admin")
+def billing_records():
+    conn = get_db_connection()
+    if request.method == "GET":
+        if session["role"] == "patient":
+            rows = conn.execute("""
+                SELECT b.*, u.name AS patient_name, u.email AS patient_email,
+                       a.appointment_date, a.appointment_time, a.doctor_name
+                FROM billing_records b
+                JOIN users u ON u.id = b.patient_id
+                JOIN appointments a ON a.id = b.appointment_id
+                WHERE b.patient_id = ? ORDER BY b.created_at DESC, b.id DESC
+            """, (session["user_id"],)).fetchall()
+        else:
+            rows = conn.execute("""
+                SELECT b.*, u.name AS patient_name, u.email AS patient_email,
+                       a.appointment_date, a.appointment_time, a.doctor_name
+                FROM billing_records b
+                JOIN users u ON u.id = b.patient_id
+                JOIN appointments a ON a.id = b.appointment_id
+                ORDER BY b.created_at DESC, b.id DESC
+            """).fetchall()
+        conn.close()
+        return jsonify({"success": True, "bills": [_billing_row_value(row) for row in rows]})
+
+    if session["role"] != "admin":
+        conn.close()
+        return _error("Only administrators can generate bills", 403)
+    data = _json_body()
+    patient_id = data.get("patient_id")
+    appointment_id = data.get("appointment_id")
+    if not isinstance(patient_id, int) or not isinstance(appointment_id, int):
+        conn.close()
+        return _error("Select a patient and appointment")
+    consultation_cents = _money_cents(data.get("consultation_fee"))
+    additional_cents = _money_cents(data.get("additional_charges", 0))
+    if consultation_cents is None or additional_cents is None:
+        conn.close()
+        return _error("Consultation fee and additional charges must be valid non-negative amounts")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        appointment = conn.execute("""
+            SELECT id, patient_id, status
+            FROM appointments WHERE id = ?
+        """, (appointment_id,)).fetchone()
+        if not appointment:
+            conn.rollback()
+            return _error("Appointment not found", 404)
+        if appointment["patient_id"] != patient_id:
+            conn.rollback()
+            return _error("The selected appointment does not belong to the patient", 400)
+        if appointment["status"] != "completed":
+            conn.rollback()
+            return _error("Bills can only be generated for completed consultations", 409)
+        existing = conn.execute(
+            "SELECT id FROM billing_records WHERE appointment_id = ?", (appointment_id,)
+        ).fetchone()
+        if existing:
+            conn.rollback()
+            return _error("A bill already exists for this appointment", 409)
+        total_cents = consultation_cents + additional_cents
+        cursor = conn.execute("""
+            INSERT INTO billing_records
+            (patient_id, appointment_id, consultation_cents, additional_cents,
+             total_cents, payment_status)
+            VALUES (?, ?, ?, ?, ?, 'Pending')
+        """, (patient_id, appointment_id, consultation_cents, additional_cents, total_cents))
+        bill_id = cursor.lastrowid
+        _add_patient_notification(
+            conn,
+            patient_id,
+            "A bill has been generated for your completed consultation. "
+            "Total payable: {:.2f}. Payment status: Pending.".format(total_cents / 100),
+            "billing",
+            appointment_id=appointment_id,
+            bill_id=bill_id,
+        )
+        conn.commit()
+        return jsonify({"success": True, "message": "Bill generated", "bill_id": bill_id}), 201
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        return _error("A bill already exists for this appointment", 409)
+    finally:
+        conn.close()
+
+
+def _billing_row_value(row):
+    item = dict(row)
+    item["consultation_fee"] = item["consultation_cents"] / 100
+    item["additional_charges"] = item["additional_cents"] / 100
+    item["total_amount"] = item["total_cents"] / 100
+    return item
+
+
+@app.route("/api/bills/<int:bill_id>", methods=["GET", "PUT"])
+@role_required("patient", "admin")
+def billing_detail(bill_id):
+    conn = get_db_connection()
+    row = conn.execute("""
+        SELECT b.*, u.name AS patient_name, u.email AS patient_email,
+               a.appointment_date, a.appointment_time, a.doctor_name
+        FROM billing_records b
+        JOIN users u ON u.id = b.patient_id
+        JOIN appointments a ON a.id = b.appointment_id
+        WHERE b.id = ?
+    """, (bill_id,)).fetchone()
+    if not row:
+        conn.close()
+        return _error("Bill not found", 404)
+    if session["role"] == "patient" and row["patient_id"] != session["user_id"]:
+        conn.close()
+        return _error("You cannot access another patient's bill", 403)
+    if request.method == "PUT":
+        if session["role"] != "admin":
+            conn.close()
+            return _error("Only administrators can update payment status", 403)
+        payment_status = _json_body().get("payment_status")
+        if payment_status not in ("Pending", "Paid"):
+            conn.close()
+            return _error("Payment status must be Pending or Paid")
+        conn.execute("BEGIN IMMEDIATE")
+        current = conn.execute("""
+            SELECT patient_id, payment_status FROM billing_records WHERE id = ?
+        """, (bill_id,)).fetchone()
+        if not current:
+            conn.rollback()
+            conn.close()
+            return _error("Bill not found", 404)
+        conn.execute("""
+            UPDATE billing_records SET payment_status = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+        """, (payment_status, bill_id))
+        if current["payment_status"] != payment_status:
+            _add_patient_notification(
+                conn,
+                current["patient_id"],
+                "Your bill payment status has been updated to {}.".format(payment_status),
+                "billing",
+                appointment_id=row["appointment_id"],
+                bill_id=bill_id,
+            )
+        conn.commit()
+        conn.close()
+        return jsonify({"success": True, "message": "Payment status updated"})
+    bill = _billing_row_value(row)
+    conn.close()
+    return jsonify({"success": True, "bill": bill})
+
+
+def _pdf_escape(text):
+    return str(text).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _simple_pdf(lines):
+    content_lines = []
+    y = 760
+    content_lines.append("BT")
+    content_lines.append("/F1 16 Tf")
+    content_lines.append("72 {} Td".format(y))
+    content_lines.append("({}) Tj".format(_pdf_escape(lines[0])))
+    content_lines.append("/F1 11 Tf")
+    y -= 35
+    for line in lines[1:]:
+        content_lines.append("0 -18 Td")
+        content_lines.append("({}) Tj".format(_pdf_escape(line)))
+    content_lines.append("ET")
+    content = "\n".join(content_lines).encode("ascii", "replace")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+    ]
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for index, obj in enumerate(objects, start=1):
+        offsets.append(len(pdf))
+        pdf.extend("{} 0 obj\n".format(index).encode("ascii"))
+        pdf.extend(obj)
+        pdf.extend(b"\nendobj\n")
+    xref = len(pdf)
+    pdf.extend(b"xref\n0 6\n")
+    pdf.extend(b"0000000000 65535 f \n")
+    for offset in offsets[1:]:
+        pdf.extend("{:010d} 00000 n \n".format(offset).encode("ascii"))
+    pdf.extend(b"trailer\n<< /Size 6 /Root 1 0 R >>\n")
+    pdf.extend("startxref\n{} \n%%EOF\n".format(xref).encode("ascii"))
+    return bytes(pdf)
+
+
+@app.route("/api/bills/<int:bill_id>/pdf")
+@role_required("patient", "admin")
+def download_bill_pdf(bill_id):
+    conn = get_db_connection()
+    row = conn.execute("""
+        SELECT b.*, u.name AS patient_name, u.email AS patient_email,
+               a.appointment_date, a.appointment_time, a.doctor_name
+        FROM billing_records b
+        JOIN users u ON u.id = b.patient_id
+        JOIN appointments a ON a.id = b.appointment_id
+        WHERE b.id = ?
+    """, (bill_id,)).fetchone()
+    conn.close()
+    if not row:
+        return _error("Bill not found", 404)
+    if session["role"] == "patient" and row["patient_id"] != session["user_id"]:
+        return _error("You cannot access another patient's bill", 403)
+    lines = [
+        "MediQue Consultation Bill",
+        "Bill ID: {}".format(row["id"]),
+        "Patient: {}".format(row["patient_name"]),
+        "Doctor: {}".format(row["doctor_name"] or "Not recorded"),
+        "Appointment: {} at {}".format(row["appointment_date"] or "", row["appointment_time"] or ""),
+        "Consultation fee: {:.2f}".format(row["consultation_cents"] / 100),
+        "Additional charges: {:.2f}".format(row["additional_cents"] / 100),
+        "Total payable: {:.2f}".format(row["total_cents"] / 100),
+        "Payment status: {}".format(row["payment_status"]),
+        "Generated: {}".format(row["created_at"] or ""),
+    ]
+    return Response(
+        _simple_pdf(lines),
+        mimetype="application/pdf",
+        headers={"Content-Disposition": "attachment; filename=bill-{}.pdf".format(row["id"])},
+    )
 
 
 @app.route("/")

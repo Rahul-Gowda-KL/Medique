@@ -193,18 +193,21 @@ async function loadSlotOptions(dateInput) {
 async function submitAppointmentRequest(event) {
     event.preventDefault();
     const doctorId = Number(document.getElementById("doctorSelect").value);
+    const requestType = document.getElementById("requestType").value;
     const slots = [];
-    for (const row of document.querySelectorAll(".preferred-slot")) {
-        const dateInput = row.querySelector(".slot-date");
-        const timeSelect = row.querySelector(".slot-time");
-        if (!dateInput.value && !timeSelect.value) continue;
-        if (!dateInput.value || !timeSelect.value) {
-            showMessage("Choose both a date and available time for each preferred slot.");
-            return;
+    if (requestType === "standard") {
+        for (const row of document.querySelectorAll(".preferred-slot")) {
+            const dateInput = row.querySelector(".slot-date");
+            const timeSelect = row.querySelector(".slot-time");
+            if (!dateInput.value && !timeSelect.value) continue;
+            if (!dateInput.value || !timeSelect.value) {
+                showMessage("Choose both a date and available time for each preferred slot.");
+                return;
+            }
+            slots.push({ date: dateInput.value, time: timeSelect.value });
         }
-        slots.push({ date: dateInput.value, time: timeSelect.value });
     }
-    if (slots.length < 2 || slots.length > 3) {
+    if (requestType === "standard" && (slots.length < 2 || slots.length > 3)) {
         showMessage("Submit two or three preferred slots.");
         return;
     }
@@ -214,11 +217,16 @@ async function submitAppointmentRequest(event) {
             body: JSON.stringify({
                 doctor_id: doctorId,
                 slots,
+                request_type: document.getElementById("requestType").value,
                 reason: document.getElementById("appointmentReason").value.trim()
             })
         });
-        showMessage(result.message);
+        const message = result.emergency_slot
+            ? `${result.message} Emergency slot: ${result.emergency_slot.date} at ${result.emergency_slot.time}.`
+            : result.message;
+        showMessage(message);
         document.getElementById("appointmentRequestForm").reset();
+        updateAppointmentRequestType();
         document.querySelectorAll(".slot-time").forEach(select => {
             select.innerHTML = '<option value="">Choose date first</option>';
         });
@@ -226,6 +234,22 @@ async function submitAppointmentRequest(event) {
     } catch (error) {
         showMessage(error.message);
     }
+}
+
+function updateAppointmentRequestType() {
+    const emergency = document.getElementById("requestType").value === "emergency";
+    document.getElementById("preferredSlots").hidden = emergency;
+    document.getElementById("emergencySlotNotice").hidden = !emergency;
+    document.querySelectorAll(".preferred-slot").forEach((row, index) => {
+        const dateInput = row.querySelector(".slot-date");
+        const timeSelect = row.querySelector(".slot-time");
+        dateInput.required = !emergency && index < 2;
+        timeSelect.required = !emergency && index < 2;
+        if (emergency) {
+            dateInput.value = "";
+            timeSelect.value = "";
+        }
+    });
 }
 
 function statusBadge(status) {
@@ -273,18 +297,60 @@ async function loadPatientAppointments() {
             : "";
         return `<article class="appointment-card">
             <div class="appointment-card-header">
-                <h3>${escapeHtml(appointment.doctor_name || "Doctor")} · ${escapeHtml(appointment.doctor_specialization || "")}</h3>
+                <h3>${appointment.request_type === "emergency" ? '<span class="priority-badge priority-emergency">Emergency request</span> ' : ""}
+                    ${escapeHtml(appointment.doctor_name || "Doctor")} · ${escapeHtml(appointment.doctor_specialization || "")}</h3>
                 ${statusBadge(appointment.status)}
             </div>
             <p><strong>Request submitted:</strong> ${escapeHtml(appointment.created_at || "")}</p>
             ${selected}
-            <p><strong>Preferred slots:</strong></p><ol>${preferences || "<li>No preferences recorded</li>"}</ol>
+            <p><strong>${appointment.request_type === "emergency" ? "System-selected emergency slot:" : "Preferred slots:"}</strong></p>
+            <ol>${preferences || "<li>No time recorded</li>"}</ol>
             ${alternatives ? `<p><strong>Alternative times suggested:</strong></p><ul>${alternatives}</ul>` : ""}
             ${appointment.reason ? `<p><strong>Reason:</strong> ${escapeHtml(appointment.reason)}</p>` : ""}
             <p><strong>Status updates:</strong></p><ul class="notification-list">${notices || "<li>No updates yet</li>"}</ul>
             ${cancel}
         </article>`;
     }).join("");
+}
+
+function renderNotificationList(notifications, markReadFunction) {
+    if (!notifications.length) {
+        return '<p class="text-muted">You are all caught up.</p>';
+    }
+    return notifications.map(notification => `
+        <article class="notification-item">
+            <p><strong>${escapeHtml(String(notification.notification_type || "general").replace(/_/g, " "))}</strong></p>
+            <p>${escapeHtml(notification.message)}</p>
+            <small>${escapeHtml(notification.created_at || "")}</small>
+            ${notification.read_at ? '<small>Read</small>' :
+                `<button type="button" class="btn btn-secondary btn-small" onclick="${markReadFunction}(${notification.id})">Mark as read</button>`}
+        </article>`).join("");
+}
+
+async function loadPatientNotifications() {
+    const target = document.getElementById("patientNotificationList");
+    if (!target) return;
+    const { notifications } = await apiFetch("/notifications/mine");
+    const unreadCount = notifications.filter(item => !item.read_at).length;
+    document.getElementById("patientNotificationCount").textContent = unreadCount;
+    target.innerHTML = renderNotificationList(notifications, "markPatientNotificationRead");
+}
+
+async function markPatientNotificationRead(notificationId) {
+    try {
+        const result = await apiFetch(`/notifications/mine/${notificationId}/read`, { method: "POST" });
+        await loadPatientNotifications();
+        showMessage(result.message);
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+function toggleNotificationPanel(toggleId, panelId) {
+    const toggle = document.getElementById(toggleId);
+    const panel = document.getElementById(panelId);
+    panel.hidden = !panel.hidden;
+    toggle.setAttribute("aria-expanded", String(!panel.hidden));
 }
 
 function showBrowserNotification(notification) {
@@ -352,6 +418,8 @@ async function initializePatientDashboard() {
     setMinimumDates();
     document.getElementById("profileForm").addEventListener("submit", savePatientProfile);
     document.getElementById("appointmentRequestForm").addEventListener("submit", submitAppointmentRequest);
+    document.getElementById("requestType").addEventListener("change", updateAppointmentRequestType);
+    updateAppointmentRequestType();
     const notificationButton = document.getElementById("enableNotifications");
     notificationButton.addEventListener("click", enablePatientNotifications);
     if ("Notification" in window && Notification.permission === "granted") {
@@ -360,13 +428,20 @@ async function initializePatientDashboard() {
     }
     document.getElementById("doctorSelect").addEventListener("change", refreshDoctorAvailability);
     document.querySelectorAll(".slot-date").forEach(input => input.addEventListener("change", () => loadSlotOptions(input)));
-    await Promise.all([loadPatientProfile(), loadPatientDoctors(), loadPatientAppointments()]);
+    await Promise.all([
+        loadPatientProfile(),
+        loadPatientDoctors(),
+        loadPatientAppointments(),
+        loadPatientBills(),
+        loadPatientNotifications()
+    ]);
 }
 
 async function loadAdminDoctors() {
     const { doctors } = await apiFetch("/doctors");
     const body = document.getElementById("doctorTableBody");
     const blockoutSelect = document.getElementById("blockoutDoctor");
+    const selectedBlockoutDoctor = blockoutSelect.value;
     if (!doctors.length) {
         body.innerHTML = '<tr><td colspan="6" class="text-center">No doctors have been added.</td></tr>';
     } else {
@@ -390,7 +465,34 @@ async function loadAdminDoctors() {
     const activeDoctors = doctors.filter(doctor => doctor.is_active);
     blockoutSelect.innerHTML = '<option value="">Select a doctor</option>' +
         activeDoctors.map(doctor => `<option value="${doctor.id}">${escapeHtml(doctor.name)}</option>`).join("");
+    if (activeDoctors.some(doctor => String(doctor.id) === selectedBlockoutDoctor)) {
+        blockoutSelect.value = selectedBlockoutDoctor;
+    }
+    const emergencySelect = document.getElementById("emergencyDoctor");
+    if (emergencySelect) {
+        emergencySelect.innerHTML = '<option value="">Select a doctor</option>' +
+            activeDoctors.map(doctor => `<option value="${doctor.id}">${escapeHtml(doctor.name)}</option>`).join("");
+    }
     await loadBlockouts();
+}
+
+async function loadAdminNotifications() {
+    const target = document.getElementById("adminNotificationList");
+    if (!target) return;
+    const { notifications } = await apiFetch("/notifications/admin");
+    const unreadCount = notifications.filter(item => !item.read_at).length;
+    document.getElementById("adminNotificationCount").textContent = unreadCount;
+    target.innerHTML = renderNotificationList(notifications, "markAdminNotificationRead");
+}
+
+async function markAdminNotificationRead(notificationId) {
+    try {
+        const result = await apiFetch(`/notifications/admin/${notificationId}/read`, { method: "POST" });
+        await loadAdminNotifications();
+        showMessage(result.message);
+    } catch (error) {
+        showMessage(error.message);
+    }
 }
 
 async function saveDoctor(event) {
@@ -517,6 +619,7 @@ async function createBlockout(event) {
         });
         showMessage(result.message);
         document.getElementById("blockoutForm").reset();
+        document.getElementById("blockoutDoctor").value = doctorId;
         await loadBlockouts();
     } catch (error) {
         showMessage(error.message);
@@ -555,13 +658,15 @@ async function loadAdminAppointments() {
             const statusActions = appointment.status === "confirmed" ? `
                 <button class="btn btn-info btn-small" onclick="setAppointmentStatus(${appointment.id}, 'completed')">Mark completed</button>
                 <button class="btn btn-danger btn-small" onclick="setAppointmentStatus(${appointment.id}, 'cancelled')">Cancel</button>` : "";
-            const patient = `<strong>${escapeHtml(appointment.patient_name || "Patient")}</strong><br>
+            const patient = `${appointment.request_type === "emergency" ? '<span class="priority-badge priority-emergency">EMERGENCY — PRIORITY</span><br>' : ""}
+                <strong>${escapeHtml(appointment.patient_name || "Patient")}</strong><br>
                 ${escapeHtml(appointment.patient_email || "")}<br>${escapeHtml(appointment.patient_phone || "")}
                 ${appointment.patient_age ? `<br>Age ${escapeHtml(appointment.patient_age)}` : ""}
                 ${appointment.patient_gender ? ` · ${escapeHtml(appointment.patient_gender)}` : ""}
                 ${appointment.reason ? `<br><small>${escapeHtml(appointment.reason)}</small>` : ""}`;
             const preferenceList = appointment.preferences && appointment.preferences.length
-                ? `<ol>${appointment.preferences.map(item => `<li>${escapeHtml(item.slot_date)} at ${escapeHtml(item.slot_time)}</li>`).join("")}</ol>`
+                ? `<p><strong>${appointment.request_type === "emergency" ? "System-selected emergency slot:" : "Preferred slots:"}</strong></p>
+                    <ol>${appointment.preferences.map(item => `<li>${escapeHtml(item.slot_date)} at ${escapeHtml(item.slot_time)}</li>`).join("")}</ol>`
                 : "No preferences";
             return `<tr>
                 <td>${patient}</td>
@@ -579,6 +684,11 @@ async function loadAdminAppointments() {
     document.getElementById("rejectedAppointments").textContent = count("rejected");
     document.getElementById("cancelledAppointments").textContent = count("cancelled");
     document.getElementById("completedAppointments").textContent = count("completed");
+    const emergencyCount = appointments.filter(item =>
+        item.status === "pending" && item.request_type === "emergency"
+    ).length;
+    const emergencyCountTarget = document.getElementById("emergencyAppointments");
+    if (emergencyCountTarget) emergencyCountTarget.textContent = emergencyCount;
 }
 
 async function approveAppointment(appointmentId) {
@@ -674,9 +784,184 @@ async function viewPatientHistory(patientId) {
     }
 }
 
+async function createEmergency(event) {
+    event.preventDefault();
+    try {
+        const result = await apiFetch("/emergency-cases", {
+            method: "POST",
+            body: JSON.stringify({
+                description: document.getElementById("emergencyDescription").value.trim(),
+                doctor_id: Number(document.getElementById("emergencyDoctor").value),
+                start_date: document.getElementById("emergencyDate").value,
+                start_time: document.getElementById("emergencyTime").value
+            })
+        });
+        showMessage(result.message);
+        document.getElementById("emergencyForm").reset();
+        await loadEmergencies();
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function loadEmergencies() {
+    const target = document.getElementById("emergencyList");
+    if (!target) return;
+    const { emergencies } = await apiFetch("/emergency-cases");
+    if (!emergencies.length) {
+        target.innerHTML = '<p class="empty-state">No emergency cases have been registered.</p>';
+        return;
+    }
+    target.innerHTML = `<table class="admin-table"><thead><tr><th>Emergency</th><th>Doctor</th><th>Start</th><th>Status</th><th>Affected Appointments</th><th>Actions</th></tr></thead><tbody>
+        ${emergencies.map(item => {
+            const appointments = (item.appointments || []).map(row =>
+                `<li>${escapeHtml(row.patient_name || "Patient")}:
+                ${escapeHtml(row.original_date)} ${escapeHtml(row.original_time)} →
+                ${escapeHtml(row.revised_date)} ${escapeHtml(row.revised_time)}
+                ${row.conflict_message ? `<br><strong>Conflict:</strong> ${escapeHtml(row.conflict_message)}` : ""}
+                <br>Notification: ${escapeHtml(row.notification_status)}</li>`).join("");
+            const actions = item.status === "pending"
+                ? `<button class="btn btn-success btn-small" onclick="acceptEmergency(${item.id})">Accept</button>
+                   <button class="btn btn-danger btn-small" onclick="rejectEmergency(${item.id})">Reject</button>`
+                : "—";
+            return `<tr><td>${escapeHtml(item.description)}</td>
+                <td>${escapeHtml(item.doctor_name)}</td>
+                <td>${escapeHtml(item.start_date)} ${escapeHtml(item.start_time)}</td>
+                <td>${escapeHtml(item.status)}<br><small>${escapeHtml(item.rescheduling_status)}</small>
+                    ${item.issue_message ? `<br><strong>Issue:</strong> ${escapeHtml(item.issue_message)}` : ""}</td>
+                <td>${appointments ? `<ul>${appointments}</ul>` : "None"}</td>
+                <td>${actions}</td></tr>`;
+        }).join("")}</tbody></table>`;
+}
+
+async function acceptEmergency(emergencyId) {
+    if (!window.confirm("Accept this emergency and reschedule confirmed appointments by 30 minutes?")) return;
+    try {
+        const result = await apiFetch(`/emergency-cases/${emergencyId}/accept`, { method: "POST" });
+        showMessage(result.message);
+        await Promise.all([loadEmergencies(), loadAdminAppointments()]);
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function rejectEmergency(emergencyId) {
+    if (!window.confirm("Reject this emergency case?")) return;
+    try {
+        const result = await apiFetch(`/emergency-cases/${emergencyId}/reject`, { method: "POST" });
+        showMessage(result.message);
+        await loadEmergencies();
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function loadBillingPatients() {
+    const { patients } = await apiFetch("/patients");
+    const select = document.getElementById("billPatient");
+    select.innerHTML = '<option value="">Select a patient</option>' +
+        patients.map(patient => `<option value="${patient.id}">${escapeHtml(patient.name)}</option>`).join("");
+}
+
+async function loadBillAppointments() {
+    const patientId = Number(document.getElementById("billPatient").value);
+    const select = document.getElementById("billAppointment");
+    select.innerHTML = '<option value="">Loading appointments...</option>';
+    if (!patientId) {
+        select.innerHTML = '<option value="">Select patient first</option>';
+        return;
+    }
+    const { appointments } = await apiFetch(`/patients/${patientId}/appointments`);
+    const completed = appointments.filter(item => item.status === "completed");
+    select.innerHTML = '<option value="">Select a completed appointment</option>' +
+        completed.map(item => `<option value="${item.id}">${escapeHtml(item.appointment_date)} ${escapeHtml(item.appointment_time)} — ${escapeHtml(item.doctor_name || "Doctor")}</option>`).join("");
+}
+
+async function generateBill(event) {
+    event.preventDefault();
+    try {
+        const result = await apiFetch("/bills", {
+            method: "POST",
+            body: JSON.stringify({
+                patient_id: Number(document.getElementById("billPatient").value),
+                appointment_id: Number(document.getElementById("billAppointment").value),
+                consultation_fee: document.getElementById("consultationFee").value,
+                additional_charges: document.getElementById("additionalCharges").value
+            })
+        });
+        showMessage(result.message);
+        document.getElementById("billingForm").reset();
+        await loadBills();
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function loadBills() {
+    const target = document.getElementById("billingList");
+    if (!target) return;
+    const { bills } = await apiFetch("/bills");
+    if (!bills.length) {
+        target.innerHTML = '<p class="empty-state">No bills have been generated.</p>';
+        return;
+    }
+    target.innerHTML = `<table class="admin-table"><thead><tr><th>Patient</th><th>Appointment</th><th>Consultation</th><th>Additional</th><th>Total</th><th>Status</th></tr></thead><tbody>
+        ${bills.map(bill => `<tr>
+            <td>${escapeHtml(bill.patient_name)}</td>
+            <td>${escapeHtml(bill.appointment_date)} ${escapeHtml(bill.appointment_time)}<br>${escapeHtml(bill.doctor_name || "")}</td>
+            <td>${Number(bill.consultation_fee).toFixed(2)}</td><td>${Number(bill.additional_charges).toFixed(2)}</td>
+            <td><strong>${Number(bill.total_amount).toFixed(2)}</strong></td>
+            <td><select onchange="updatePaymentStatus(${bill.id}, this.value)">
+                <option${bill.payment_status === "Pending" ? " selected" : ""}>Pending</option>
+                <option${bill.payment_status === "Paid" ? " selected" : ""}>Paid</option>
+            </select></td>
+        </tr>`).join("")}</tbody></table>`;
+}
+
+async function updatePaymentStatus(billId, paymentStatus) {
+    try {
+        const result = await apiFetch(`/bills/${billId}`, {
+            method: "PUT",
+            body: JSON.stringify({ payment_status: paymentStatus })
+        });
+        showMessage(result.message);
+    } catch (error) {
+        showMessage(error.message);
+        await loadBills();
+    }
+}
+
+async function loadPatientBills() {
+    const target = document.getElementById("patientBills");
+    if (!target) return;
+    const { bills } = await apiFetch("/bills");
+    if (!bills.length) {
+        target.innerHTML = '<p class="empty-state">No bills are available.</p>';
+        return;
+    }
+    target.innerHTML = `<table class="admin-table"><thead><tr><th>Appointment</th><th>Doctor</th><th>Consultation</th><th>Additional</th><th>Total</th><th>Status</th><th>Bill</th></tr></thead><tbody>
+        ${bills.map(bill => `<tr>
+            <td>${escapeHtml(bill.appointment_date)} ${escapeHtml(bill.appointment_time)}</td>
+            <td>${escapeHtml(bill.doctor_name || "")}</td>
+            <td>${Number(bill.consultation_fee).toFixed(2)}</td>
+            <td>${Number(bill.additional_charges).toFixed(2)}</td>
+            <td><strong>${Number(bill.total_amount).toFixed(2)}</strong></td>
+            <td>${escapeHtml(bill.payment_status)}</td>
+            <td><a class="btn btn-secondary btn-small" href="/api/bills/${bill.id}/pdf">Download PDF</a></td>
+        </tr>`).join("")}</tbody></table>`;
+}
+
 async function refreshAdminDashboard() {
     try {
-        await Promise.all([loadAdminDoctors(), loadAdminAppointments(), loadAdminPatients()]);
+        await Promise.all([
+            loadAdminDoctors(),
+            loadAdminAppointments(),
+            loadAdminPatients(),
+            loadAdminNotifications(),
+            loadEmergencies(),
+            loadBillingPatients(),
+            loadBills()
+        ]);
     } catch (error) {
         showMessage(error.message);
     }
@@ -689,13 +974,23 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (path === "/patient" || path === "/patient.html") {
         initializePatientDashboard().catch(error => showMessage(error.message));
-        window.setInterval(() => loadPatientAppointments().catch(error => console.error(error)), 30000);
+        document.getElementById("patientNotificationsToggle").addEventListener("click", () =>
+            toggleNotificationPanel("patientNotificationsToggle", "patientNotificationsPanel"));
+        window.setInterval(() => {
+            Promise.all([loadPatientAppointments(), loadPatientNotifications()])
+                .catch(error => console.error("Could not refresh patient notifications:", error));
+        }, 30000);
     }
     if (path === "/admin" || path === "/admin.html") {
         document.getElementById("doctorForm").addEventListener("submit", saveDoctor);
         document.getElementById("cancelDoctorEdit").addEventListener("click", resetDoctorForm);
         document.getElementById("blockoutForm").addEventListener("submit", createBlockout);
         document.getElementById("blockoutDoctor").addEventListener("change", () => loadBlockouts().catch(error => showMessage(error.message)));
+        document.getElementById("emergencyForm").addEventListener("submit", createEmergency);
+        document.getElementById("billingForm").addEventListener("submit", generateBill);
+        document.getElementById("billPatient").addEventListener("change", () => loadBillAppointments().catch(error => showMessage(error.message)));
+        document.getElementById("adminNotificationsToggle").addEventListener("click", () =>
+            toggleNotificationPanel("adminNotificationsToggle", "adminNotificationsPanel"));
         setMinimumDates();
         refreshAdminDashboard();
         window.setInterval(() => refreshAdminDashboard(), 30000);
@@ -716,3 +1011,8 @@ window.toggleDoctorAvailability = toggleDoctorAvailability;
 window.deactivateDoctor = deactivateDoctor;
 window.removeBlockout = removeBlockout;
 window.viewPatientHistory = viewPatientHistory;
+window.acceptEmergency = acceptEmergency;
+window.rejectEmergency = rejectEmergency;
+window.updatePaymentStatus = updatePaymentStatus;
+window.markPatientNotificationRead = markPatientNotificationRead;
+window.markAdminNotificationRead = markAdminNotificationRead;

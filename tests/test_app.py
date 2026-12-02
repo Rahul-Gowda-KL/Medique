@@ -25,6 +25,11 @@ class AppointmentApplicationTests(unittest.TestCase):
         self.patient = system.app.test_client()
         self.admin = system.app.test_client()
         conn = system.get_db_connection()
+        conn.execute("DELETE FROM admin_notifications")
+        conn.execute("DELETE FROM patient_notifications")
+        conn.execute("DELETE FROM billing_records")
+        conn.execute("DELETE FROM appointment_reschedules")
+        conn.execute("DELETE FROM emergency_cases")
         conn.execute("DELETE FROM appointment_events")
         conn.execute("DELETE FROM appointment_alternatives")
         conn.execute("DELETE FROM appointment_preferences")
@@ -91,7 +96,10 @@ class AppointmentApplicationTests(unittest.TestCase):
         self.assertTrue(stored.startswith(("scrypt:", "pbkdf2:")))
 
         self.login_patient()
-        self.assertEqual(self.patient.get("/patient").status_code, 200)
+        patient_page = self.patient.get("/patient")
+        self.assertEqual(patient_page.status_code, 200)
+        self.assertIn(b'id="patientNotificationsToggle"', patient_page.data)
+        self.assertIn(b'id="patientNotificationsPanel"', patient_page.data)
         self.assertEqual(self.patient.get("/admin").status_code, 403)
         self.assertIn(self.patient.get("/templates/admin.html").status_code, (403, 404))
         self.assertEqual(self.patient.get("/api/appointments/all").status_code, 403)
@@ -239,9 +247,47 @@ class AppointmentApplicationTests(unittest.TestCase):
             self.assertEqual(appointment["patient_name"], "Existing Patient")
             self.assertEqual(appointment["phone"], "5550103")
             self.assertEqual(appointment["status"], "pending")
+            self.assertEqual(appointment["request_type"], "standard")
             self.assertEqual(appointment["doctor_id"], 1)
             self.assertEqual(preference["slot_time"], "10:00")
             conn.close()
+        finally:
+            system.DATABASE_PATH = original_path
+
+    def test_existing_patient_notifications_migrate_without_data_loss(self):
+        legacy_path = os.path.join(_test_directory.name, "legacy-notifications.db")
+        conn = sqlite3.connect(legacy_path)
+        conn.execute("""
+            CREATE TABLE patient_notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                patient_id INTEGER NOT NULL,
+                appointment_id INTEGER,
+                emergency_id INTEGER,
+                message TEXT NOT NULL,
+                read_at TIMESTAMP,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        conn.execute("""
+            INSERT INTO patient_notifications (patient_id, message)
+            VALUES (17, 'Existing notification')
+        """)
+        conn.commit()
+        conn.close()
+        original_path = system.DATABASE_PATH
+        try:
+            system.DATABASE_PATH = legacy_path
+            system.init_db()
+            conn = system.get_db_connection()
+            notification = conn.execute(
+                "SELECT patient_id, message, notification_type, bill_id "
+                "FROM patient_notifications"
+            ).fetchone()
+            conn.close()
+            self.assertEqual(notification["patient_id"], 17)
+            self.assertEqual(notification["message"], "Existing notification")
+            self.assertEqual(notification["notification_type"], "general")
+            self.assertIsNone(notification["bill_id"])
         finally:
             system.DATABASE_PATH = original_path
 
@@ -507,11 +553,327 @@ class AppointmentApplicationTests(unittest.TestCase):
             "SELECT reminder_sent_at FROM appointments WHERE id = ?",
             (appointment_ids["due"],),
         ).fetchone()["reminder_sent_at"]
+        reminder_notifications = conn.execute("""
+            SELECT patient_id, appointment_id, notification_type, message
+            FROM patient_notifications
+            WHERE appointment_id = ?
+        """, (appointment_ids["due"],)).fetchall()
         conn.close()
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["appointment_id"], appointment_ids["due"])
         self.assertIn("Reminder Doctor", events[0]["message"])
         self.assertIsNotNone(sent_at)
+        self.assertEqual(len(reminder_notifications), 1)
+        self.assertEqual(reminder_notifications[0]["notification_type"], "appointment_reminder")
+        self.assertIn("Reminder Doctor", reminder_notifications[0]["message"])
+        self.assertIn("within one hour", reminder_notifications[0]["message"])
+
+    def test_emergency_accept_reschedules_confirmed_appointments_once_and_notifies(self):
+        self.register_patient()
+        self.login_patient()
+        doctor_id = self.create_doctor()
+        appointment_date = self.future_date(8)
+        for appointment_time in ("10:00", "10:30"):
+            request = self.patient.post("/api/appointments", json={
+                "doctor_id": doctor_id,
+                "slots": [
+                    {"date": appointment_date, "time": appointment_time},
+                    {"date": self.future_date(9), "time": "12:00"},
+                ],
+            })
+            if appointment_time == "10:00":
+                appointment_id = request.json["appointment_id"]
+            else:
+                continue
+        self.login_admin()
+        row = next(
+            item for item in self.admin.get("/api/appointments/all").json["appointments"]
+            if item["id"] == appointment_id
+        )
+        self.assertEqual(self.admin.post(
+            f"/api/appointments/{appointment_id}/approve",
+            json={"preference_id": row["preferences"][0]["id"]},
+        ).status_code, 200)
+        emergency = self.admin.post("/api/emergency-cases", json={
+            "description": "Unexpected trauma case",
+            "doctor_id": doctor_id,
+            "start_date": appointment_date,
+            "start_time": "09:30",
+        })
+        self.assertEqual(emergency.status_code, 201, emergency.json)
+        emergency_id = emergency.json["emergency_id"]
+        accepted = self.admin.post(
+            f"/api/emergency-cases/{emergency_id}/accept", json={}
+        )
+        self.assertEqual(accepted.status_code, 200, accepted.json)
+        accepted_again = self.admin.post(
+            f"/api/emergency-cases/{emergency_id}/accept", json={}
+        )
+        self.assertEqual(accepted_again.status_code, 409)
+
+        conn = system.get_db_connection()
+        appointment = conn.execute(
+            "SELECT appointment_date, appointment_time, status FROM appointments WHERE id = ?",
+            (appointment_id,),
+        ).fetchone()
+        history = conn.execute(
+            "SELECT original_time, revised_time, notification_status "
+            "FROM appointment_reschedules WHERE emergency_id = ?",
+            (emergency_id,),
+        ).fetchall()
+        notification_count = conn.execute(
+            "SELECT COUNT(*) FROM patient_notifications WHERE emergency_id = ?",
+            (emergency_id,),
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(appointment["appointment_time"], "10:30")
+        self.assertEqual(history[0]["original_time"], "10:00")
+        self.assertEqual(history[0]["revised_time"], "10:30")
+        self.assertEqual(history[0]["notification_status"], "generated")
+        self.assertEqual(notification_count, 1)
+
+        self.patient.post("/api/logout")
+        self.login_patient()
+        notifications = self.patient.get("/api/notifications/mine").json["notifications"]
+        self.assertTrue(notifications)
+        self.assertEqual(notifications[0]["notification_type"], "emergency_reschedule")
+        self.assertIn("unexpected emergency case", notifications[0]["message"])
+        self.assertIn("10:30", notifications[0]["message"])
+
+    def test_billing_totals_status_isolation_duplicate_and_pdf(self):
+        self.register_patient()
+        self.login_patient()
+        doctor_id = self.create_doctor()
+        appointment_date = self.future_date(10)
+        request = self.patient.post("/api/appointments", json={
+            "doctor_id": doctor_id,
+            "slots": [
+                {"date": appointment_date, "time": "14:00"},
+                {"date": self.future_date(11), "time": "14:30"},
+            ],
+        })
+        appointment_id = request.json["appointment_id"]
+        self.login_admin()
+        row = next(
+            item for item in self.admin.get("/api/appointments/all").json["appointments"]
+            if item["id"] == appointment_id
+        )
+        self.assertEqual(self.admin.post(
+            f"/api/appointments/{appointment_id}/approve",
+            json={"preference_id": row["preferences"][0]["id"]},
+        ).status_code, 200)
+        self.assertEqual(self.admin.put(
+            f"/api/appointments/{appointment_id}/status",
+            json={"status": "completed"},
+        ).status_code, 200)
+
+        conn = system.get_db_connection()
+        patient_id = conn.execute(
+            "SELECT id FROM users WHERE email = 'patient@example.test'"
+        ).fetchone()["id"]
+        conn.close()
+        generated = self.admin.post("/api/bills", json={
+            "patient_id": patient_id,
+            "appointment_id": appointment_id,
+            "consultation_fee": "125.50",
+            "additional_charges": "24.50",
+        })
+        self.assertEqual(generated.status_code, 201, generated.json)
+        duplicate = self.admin.post("/api/bills", json={
+            "patient_id": patient_id,
+            "appointment_id": appointment_id,
+            "consultation_fee": 125.50,
+            "additional_charges": 24.50,
+        })
+        self.assertEqual(duplicate.status_code, 409)
+        bill_id = generated.json["bill_id"]
+        updated = self.admin.put(
+            f"/api/bills/{bill_id}",
+            json={"payment_status": "Paid"},
+        )
+        self.assertEqual(updated.status_code, 200, updated.json)
+
+        self.patient.post("/api/logout")
+        self.register_patient("other-billing@example.test")
+        self.login_patient("other-billing@example.test")
+        self.assertEqual(self.patient.get(f"/api/bills/{bill_id}").status_code, 403)
+        self.assertEqual(
+            self.patient.get(f"/api/bills/{bill_id}/pdf").status_code,
+            403,
+        )
+
+        self.patient.post("/api/logout")
+        self.login_patient()
+        bills = self.patient.get("/api/bills").json["bills"]
+        self.assertEqual(len(bills), 1)
+        self.assertEqual(bills[0]["total_amount"], 150.0)
+        self.assertEqual(bills[0]["payment_status"], "Paid")
+        notifications = self.patient.get("/api/notifications/mine").json["notifications"]
+        billing_notifications = [
+            item for item in notifications if item["notification_type"] == "billing"
+        ]
+        self.assertEqual(len(billing_notifications), 2)
+        self.assertTrue(any("bill has been generated" in item["message"] for item in billing_notifications))
+        self.assertTrue(any("updated to Paid" in item["message"] for item in billing_notifications))
+        pdf = self.patient.get(f"/api/bills/{bill_id}/pdf")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf.mimetype, "application/pdf")
+        self.assertTrue(pdf.data.startswith(b"%PDF"))
+
+    def test_admin_dashboard_exposes_availability_and_emergency_actions(self):
+        self.login_admin()
+        page = self.admin.get("/admin")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b'id="adminNotificationsToggle"', page.data)
+        self.assertIn(b'id="adminNotificationsPanel"', page.data)
+        self.assertIn(b'href="#availability-blocks"', page.data)
+        self.assertIn(b'href="#emergency-management"', page.data)
+        self.assertIn(b'id="blockoutForm"', page.data)
+        self.assertIn(b'id="emergencyForm"', page.data)
+
+    def test_patient_emergency_appointment_is_first_in_admin_queue(self):
+        self.register_patient()
+        self.login_patient()
+        doctor_id = self.create_doctor()
+        dates = [self.future_date(13), self.future_date(14)]
+        standard = self.patient.post("/api/appointments", json={
+            "doctor_id": doctor_id,
+            "slots": [
+                {"date": dates[0], "time": "10:00"},
+                {"date": dates[1], "time": "10:00"},
+            ],
+        })
+        self.assertEqual(standard.status_code, 201, standard.json)
+        emergency = self.patient.post("/api/appointments", json={
+            "doctor_id": doctor_id,
+            "request_type": "emergency",
+            "slots": [],
+            "reason": "Urgent medical concern",
+        })
+        self.assertEqual(emergency.status_code, 201, emergency.json)
+        invalid = self.patient.post("/api/appointments", json={
+            "doctor_id": doctor_id,
+            "request_type": "urgent-override",
+            "slots": [
+                {"date": dates[1], "time": "12:00"},
+                {"date": dates[0], "time": "12:00"},
+            ],
+        })
+        self.assertEqual(invalid.status_code, 400)
+        mine = self.patient.get("/api/appointments/mine").json["appointments"]
+        emergency_record = next(item for item in mine if item["id"] == emergency.json["appointment_id"])
+        self.assertEqual(emergency_record["request_type"], "emergency")
+        self.assertEqual(len(emergency_record["preferences"]), 1)
+        emergency_preference = emergency_record["preferences"][0]
+        self.assertEqual(
+            emergency.json["emergency_slot"],
+            {
+                "date": emergency_preference["slot_date"],
+                "time": emergency_preference["slot_time"],
+            },
+        )
+        selected_time = system.datetime.combine(
+            system.date.fromisoformat(emergency_preference["slot_date"]),
+            system.time.fromisoformat(emergency_preference["slot_time"]),
+        )
+        self.assertGreaterEqual(
+            selected_time,
+            system.datetime.now() + timedelta(minutes=30),
+        )
+        self.assertEqual(self.patient.get("/api/notifications/admin").status_code, 403)
+
+        self.login_admin()
+        admin_notifications = self.admin.get("/api/notifications/admin").json["notifications"]
+        self.assertEqual(len(admin_notifications), 1)
+        self.assertEqual(admin_notifications[0]["notification_type"], "emergency_appointment")
+        self.assertEqual(self.admin.post(
+            "/api/notifications/admin/{}/read".format(admin_notifications[0]["id"])
+        ).status_code, 200)
+        queue = self.admin.get("/api/appointments/all").json["appointments"]
+        self.assertEqual(queue[0]["id"], emergency.json["appointment_id"])
+        self.assertEqual(queue[0]["request_type"], "emergency")
+        self.assertEqual(queue[1]["id"], standard.json["appointment_id"])
+        accepted = self.admin.post(
+            "/api/appointments/{}/approve".format(emergency.json["appointment_id"]),
+            json={"preference_id": emergency_preference["id"]},
+        )
+        self.assertEqual(accepted.status_code, 200, accepted.json)
+        rejected = self.admin.post(
+            "/api/appointments/{}/reject".format(standard.json["appointment_id"]),
+            json={},
+        )
+        self.assertEqual(rejected.status_code, 200, rejected.json)
+        patient_notifications = self.patient.get("/api/notifications/mine").json["notifications"]
+        self.assertEqual(len(patient_notifications), 2)
+        self.assertTrue(any("accepted" in item["message"] for item in patient_notifications))
+        rejected_notification = next(
+            item for item in patient_notifications if "rejected" in item["message"]
+        )
+        self.assertEqual(rejected_notification["notification_type"], "appointment_status")
+        self.assertEqual(self.patient.post(
+            "/api/notifications/mine/{}/read".format(rejected_notification["id"])
+        ).status_code, 200)
+        other_patient = system.app.test_client()
+        other_patient.post("/api/register", json={
+            "name": "Other Patient",
+            "email": "other-notifications@example.test",
+            "phone": "5550198",
+            "password": "other-patient-password",
+            "confirmPassword": "other-patient-password",
+        })
+        other_patient.post("/api/login", json={
+            "email": "other-notifications@example.test",
+            "password": "other-patient-password",
+        })
+        self.assertEqual(
+            other_patient.get("/api/notifications/mine").json["notifications"],
+            [],
+        )
+        self.assertEqual(other_patient.post(
+            "/api/notifications/mine/{}/read".format(rejected_notification["id"])
+        ).status_code, 404)
+
+    def test_emergency_with_unconfigured_doctor_schedule_is_reported_not_crashed(self):
+        self.register_patient()
+        self.login_admin()
+        conn = system.get_db_connection()
+        cursor = conn.execute("""
+            INSERT INTO doctors (name, specialization, available_days, is_available, is_active)
+            VALUES ('Unscheduled Doctor', 'General Practice', NULL, 1, 1)
+        """)
+        doctor_id = cursor.lastrowid
+        patient_id = conn.execute(
+            "SELECT id FROM users WHERE email = 'patient@example.test'"
+        ).fetchone()["id"]
+        appointment_date = self.future_date(12)
+        appointment = conn.execute("""
+            INSERT INTO appointments
+            (patient_id, patient_name, doctor_id, doctor_name, appointment_date,
+             appointment_time, status)
+            VALUES (?, 'Test Patient', ?, 'Unscheduled Doctor', ?, '10:00', 'confirmed')
+        """, (patient_id, doctor_id, appointment_date))
+        appointment_id = appointment.lastrowid
+        conn.commit()
+        conn.close()
+        emergency = self.admin.post("/api/emergency-cases", json={
+            "description": "Unscheduled doctor emergency",
+            "doctor_id": doctor_id,
+            "start_date": appointment_date,
+            "start_time": "09:00",
+        })
+        self.assertEqual(emergency.status_code, 201, emergency.json)
+        response = self.admin.post(
+            f"/api/emergency-cases/{emergency.json['emergency_id']}/accept",
+            json={},
+        )
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertTrue(response.json["conflicts"])
+        conn = system.get_db_connection()
+        appointment = conn.execute(
+            "SELECT appointment_time FROM appointments WHERE id = ?", (appointment_id,)
+        ).fetchone()
+        conn.close()
+        self.assertEqual(appointment["appointment_time"], "10:00")
 
 
 if __name__ == "__main__":
