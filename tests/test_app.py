@@ -101,6 +101,38 @@ class AppointmentApplicationTests(unittest.TestCase):
         self.assertEqual(self.patient.post("/api/logout").status_code, 200)
         self.assertEqual(self.patient.get("/api/profile").status_code, 401)
 
+    def test_registration_sets_a_new_password_and_checks_confirmation(self):
+        registration = {
+            "name": "New Patient",
+            "email": "new-patient@example.test",
+            "phone": "5550108",
+            "password": "brand-new-password",
+            "confirmPassword": "different-password",
+        }
+        mismatch = self.patient.post("/api/register", json=registration)
+        self.assertEqual(mismatch.status_code, 400)
+        self.assertEqual(
+            mismatch.json["message"],
+            "The new password and confirmation must match",
+        )
+
+        conn = system.get_db_connection()
+        user_count = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE email = ?",
+            (registration["email"],),
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(user_count, 0)
+
+        registration["confirmPassword"] = registration["password"]
+        created = self.patient.post("/api/register", json=registration)
+        self.assertEqual(created.status_code, 200, created.json)
+        login = self.patient.post("/api/login", json={
+            "email": registration["email"],
+            "password": registration["password"],
+        })
+        self.assertEqual(login.status_code, 200, login.json)
+
     def test_admin_login_is_separate_and_patient_page_is_forbidden(self):
         self.assertEqual(self.patient.get("/admin").status_code, 302)
         self.assertEqual(self.patient.get("/admin-login").status_code, 200)

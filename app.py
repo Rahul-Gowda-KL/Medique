@@ -488,7 +488,7 @@ def register():
     if not all((name, email, phone, password, data.get("confirmPassword"))) or not isinstance(password, str):
         return _error("Name, email, phone, and password are required")
     if password != data.get("confirmPassword"):
-        return _error("Passwords do not match")
+        return _error("The new password and confirmation must match")
     if len(password) < PASSWORD_MIN_LENGTH:
         return _error("Password must be at least 8 characters long")
     if len(name) > 120 or len(email) > 254 or len(phone) > 40:
